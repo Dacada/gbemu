@@ -1320,7 +1320,7 @@ pub fn MockCpu(Mmu: type) type {
 
 const TestContainer = @import("../dependency_container.zig").Container(.{
     .interrupt = .mock,
-    .mmu = .mock,
+    .cpu_mmu = .mock,
 });
 
 test "Cpu: ptrReg8Bit maps correctly" {

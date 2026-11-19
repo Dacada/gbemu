@@ -49,15 +49,29 @@ pub const ContainerConfig = struct {
         real_nowarn,
         dummy,
     } = .real,
-    boot_rom: enum {
+    oam_dma: enum {
+        real,
         dummy,
-    } = .dummy,
+    } = .real,
     mmio: enum {
         real,
         dummy,
     } = .real,
-    mmu: enum {
+    cpu_mmu: enum {
         real,
+        real_nowarn,
+        mock,
+        dummy,
+    } = .real,
+    ppu_mmu: enum {
+        real,
+        real_nowarn,
+        mock,
+        dummy,
+    } = .real,
+    oam_dma_mmu: enum {
+        real,
+        real_nowarn,
         mock,
         dummy,
     } = .real,
@@ -86,9 +100,12 @@ pub fn Container(comptime cfg: ContainerConfig) type {
     const emulator = @import("core/emulator.zig");
     const joypad = @import("core/joypad.zig");
     const serial = @import("core/serial.zig");
+    const oam_dma = @import("core/oam_dma.zig");
 
     const Dummy = mmu.Dummy(false);
     const DummyWithTickArgument = mmu.Dummy(true);
+
+    const InternalMemory = @import("core/mmu/InternalMemory.zig");
 
     const c_JoypadBackend = switch (cfg.joypad_backend) {
         .nil => @import("backends/joypad/Null.zig"),
@@ -143,39 +160,55 @@ pub fn Container(comptime cfg: ContainerConfig) type {
         .dummy => Dummy,
     };
 
-    const c_BootRom = switch (cfg.boot_rom) {
+    const c_OamDmaMmu = switch (cfg.oam_dma_mmu) {
+        .real => mmu.OamDmaMmu(c_Cartridge, InternalMemory, true),
+        .real_nowarn => mmu.OamDmaMmu(c_Cartridge, InternalMemory, false),
+        .mock => mmu.MockMmu,
+        .dummy => Dummy,
+    };
+
+    const c_PpuMmu = switch (cfg.ppu_mmu) {
+        .real => mmu.PpuMmu(c_OamDmaMmu, InternalMemory, true),
+        .real_nowarn => mmu.PpuMmu(c_OamDmaMmu, InternalMemory, false),
+        .mock => mmu.MockMmu,
         .dummy => Dummy,
     };
 
     const c_Ppu = switch (cfg.ppu) {
-        .real => ppu.Ppu(c_VideoBackend, c_Interrupt, true),
-        .real_nowarn => ppu.Ppu(c_VideoBackend, c_Interrupt, false),
+        .real => ppu.Ppu(c_VideoBackend, c_Interrupt, c_PpuMmu, true),
+        .real_nowarn => ppu.Ppu(c_VideoBackend, c_Interrupt, c_PpuMmu, false),
         .dummy => DummyWithTickArgument,
     };
 
-    const c_Mmio = switch (cfg.mmio) {
-        .real => mmio.Mmio(c_Joypad, c_Serial, c_Timer, c_Interrupt, c_Apu, c_Ppu, c_BootRom),
+    const c_OamDma = switch (cfg.oam_dma) {
+        .real => oam_dma.OamDma(c_OamDmaMmu),
         .dummy => Dummy,
     };
 
-    const c_Mmu = switch (cfg.mmu) {
-        .real => mmu.Mmu(c_Cartridge, c_Ppu, c_Mmio),
+    const c_Mmio = switch (cfg.mmio) {
+        .real => mmio.Mmio(c_Joypad, c_Serial, c_Timer, c_Interrupt, c_Apu, c_Ppu, c_OamDma),
+        .dummy => Dummy,
+    };
+
+    const c_CpuMmu = switch (cfg.cpu_mmu) {
+        .real => mmu.CpuMmu(c_PpuMmu, c_OamDmaMmu, c_Cartridge, InternalMemory, c_Mmio, true),
+        .real_nowarn => mmu.CpuMmu(c_PpuMmu, c_OamDmaMmu, c_Cartridge, InternalMemory, c_Mmio, false),
         .mock => mmu.MockMmu,
         .dummy => Dummy,
     };
 
     const c_Cpu = switch (cfg.cpu) {
-        .real => cpu.Cpu(c_Mmu, c_Interrupt, true),
-        .real_nowarn => cpu.Cpu(c_Mmu, c_Interrupt, false),
-        .mock => cpu.MockCpu(c_Mmu),
+        .real => cpu.Cpu(c_CpuMmu, c_Interrupt, true),
+        .real_nowarn => cpu.Cpu(c_CpuMmu, c_Interrupt, false),
+        .mock => cpu.MockCpu(c_CpuMmu),
     };
 
     const c_Debugger = switch (cfg.debugger) {
-        .real => debugger.Debugger(c_Cpu, c_Mmu),
+        .real => debugger.Debugger(c_Cpu, c_CpuMmu),
         .mock => debugger.MockDebugger,
     };
 
-    const c_Emulator = emulator.Emulator(c_Cpu, c_Mmu, c_Apu, c_Ppu, c_Timer, c_Scheduler, c_Joypad, c_Debugger);
+    const c_Emulator = emulator.Emulator(c_Cpu, c_CpuMmu, c_Apu, c_Ppu, c_Timer, c_Scheduler, c_Joypad, c_Debugger);
 
     return struct {
         const This = @This();
@@ -190,14 +223,17 @@ pub fn Container(comptime cfg: ContainerConfig) type {
         pub const Serial = c_Serial;
         pub const Apu = c_Apu;
         pub const Timer = c_Timer;
-        pub const BootRom = c_BootRom;
         pub const Ppu = c_Ppu;
+        pub const OamDma = c_OamDma;
         pub const Mmio = c_Mmio;
-        pub const Mmu = c_Mmu;
+        pub const CpuMmu = c_CpuMmu;
+        pub const PpuMmu = c_PpuMmu;
+        pub const OamDmaMmu = c_OamDmaMmu;
         pub const Cpu = c_Cpu;
         pub const Debugger = c_Debugger;
         pub const Emulator = c_Emulator;
 
+        internal_memory: ?InternalMemory = null,
         joypad_backend: ?JoypadBackend = null,
         audio_backend: ?AudioBackend = null,
         video_backend: ?VideoBackend = null,
@@ -208,10 +244,12 @@ pub fn Container(comptime cfg: ContainerConfig) type {
         serial: ?Serial = null,
         apu: ?Apu = null,
         timer: ?Timer = null,
-        boot_rom: ?BootRom = null,
         ppu: ?Ppu = null,
+        oam_dma: ?OamDma = null,
         mmio: ?Mmio = null,
-        mmu: ?Mmu = null,
+        cpu_mmu: ?CpuMmu = null,
+        ppu_mmu: ?PpuMmu = null,
+        oam_dma_mmu: ?OamDmaMmu = null,
         cpu: ?Cpu = null,
         debugger: ?Debugger = null,
         emulator: ?Emulator = null,
@@ -226,6 +264,10 @@ pub fn Container(comptime cfg: ContainerConfig) type {
                 @field(inst, what) = @field(This, std.fmt.comptimePrint("make_{s}", .{what}))(inst);
             }
             return &@field(inst, what).?;
+        }
+
+        fn make_internal_memory(_: *This) InternalMemory {
+            return InternalMemory.init();
         }
 
         fn make_joypad_backend(_: *This) JoypadBackend {
@@ -301,17 +343,18 @@ pub fn Container(comptime cfg: ContainerConfig) type {
             };
         }
 
-        fn make_boot_rom(_: *This) BootRom {
-            return switch (cfg.boot_rom) {
-                .dummy => Dummy{},
+        fn make_ppu(self: *This) Ppu {
+            return switch (cfg.ppu) {
+                .real => Ppu.init(self.get_video_backend(), self.get_interrupt(), self.get_ppu_mmu()),
+                .real_nowarn => Ppu.init(self.get_video_backend(), self.get_interrupt(), self.get_ppu_mmu()),
+                .dummy => DummyWithTickArgument{},
             };
         }
 
-        fn make_ppu(self: *This) Ppu {
-            return switch (cfg.ppu) {
-                .real => Ppu.init(self.get_video_backend(), self.get_interrupt()),
-                .real_nowarn => Ppu.init(self.get_video_backend(), self.get_interrupt()),
-                .dummy => DummyWithTickArgument{},
+        fn make_oam_dma(self: *This) OamDma {
+            return switch (cfg.oam_dma) {
+                .real => OamDma.init(self.get_oam_dma_mmu()),
+                .dummy => Dummy{},
             };
         }
 
@@ -324,41 +367,69 @@ pub fn Container(comptime cfg: ContainerConfig) type {
                     self.get_interrupt(),
                     self.get_apu(),
                     self.get_ppu(),
-                    self.get_boot_rom(),
+                    self.get_oam_dma(),
                 ),
                 .dummy => Dummy{},
             };
         }
 
-        fn make_mmu(self: *This) Mmu {
-            return switch (cfg.mmu) {
-                .real => Mmu.init(
+        fn make_cpu_mmu(self: *This) CpuMmu {
+            return switch (cfg.cpu_mmu) {
+                .real, .real_nowarn => CpuMmu.init(
+                    self.get_ppu_mmu(),
+                    self.get_oam_dma_mmu(),
                     self.get_cartridge(),
-                    self.get_ppu(),
+                    self.get_internal_memory(),
                     self.get_mmio(),
                 ),
-                .mock => Mmu{},
+                .mock => CpuMmu{},
+                .dummy => Dummy{},
+            };
+        }
+
+        fn make_ppu_mmu(self: *This) PpuMmu {
+            return switch (cfg.ppu_mmu) {
+                .real, .real_nowarn => PpuMmu.init(
+                    self.get_oam_dma_mmu(),
+                    self.get_internal_memory(),
+                ),
+                .mock => CpuMmu{},
+                .dummy => Dummy{},
+            };
+        }
+
+        fn make_oam_dma_mmu(self: *This) OamDmaMmu {
+            return switch (cfg.oam_dma_mmu) {
+                .real, .real_nowarn => OamDmaMmu.init(
+                    self.get_cartridge(),
+                    self.get_internal_memory(),
+                ),
+                .mock => CpuMmu{},
                 .dummy => Dummy{},
             };
         }
 
         fn make_cpu(self: *This) Cpu {
             return switch (cfg.cpu) {
-                .real => Cpu.init(self.get_mmu(), self.get_interrupt()),
-                .real_nowarn => Cpu.init(self.get_mmu(), self.get_interrupt()),
-                .mock => Cpu.init(self.get_mmu()),
+                .real => Cpu.init(self.get_cpu_mmu(), self.get_interrupt()),
+                .real_nowarn => Cpu.init(self.get_cpu_mmu(), self.get_interrupt()),
+                .mock => Cpu.init(self.get_cpu_mmu()),
             };
         }
 
         fn make_debugger(self: *This) Debugger {
             return switch (cfg.debugger) {
-                .real => Debugger.init(self.get_cpu(), self.get_mmu()),
+                .real => Debugger.init(self.get_cpu(), self.get_cpu_mmu()),
                 .mock => Debugger{},
             };
         }
 
         fn make_emulator(self: *This) Emulator {
             return Emulator.init(self.get_cpu(), self.get_apu(), self.get_ppu(), self.get_timer(), self.get_scheduler(), self.get_joypad(), self.get_debugger());
+        }
+
+        pub fn get_internal_memory(self: *This) *InternalMemory {
+            return get_or_make(InternalMemory, "internal_memory", self);
         }
 
         pub fn get_joypad_backend(self: *This) *JoypadBackend {
@@ -401,20 +472,28 @@ pub fn Container(comptime cfg: ContainerConfig) type {
             return get_or_make(Timer, "timer", self);
         }
 
-        pub fn get_boot_rom(self: *This) *BootRom {
-            return get_or_make(BootRom, "boot_rom", self);
-        }
-
         pub fn get_ppu(self: *This) *Ppu {
             return get_or_make(Ppu, "ppu", self);
+        }
+
+        pub fn get_oam_dma(self: *This) *OamDma {
+            return get_or_make(OamDma, "oam_dma", self);
         }
 
         pub fn get_mmio(self: *This) *Mmio {
             return get_or_make(Mmio, "mmio", self);
         }
 
-        pub fn get_mmu(self: *This) *Mmu {
-            return get_or_make(Mmu, "mmu", self);
+        pub fn get_cpu_mmu(self: *This) *CpuMmu {
+            return get_or_make(CpuMmu, "cpu_mmu", self);
+        }
+
+        pub fn get_ppu_mmu(self: *This) *PpuMmu {
+            return get_or_make(PpuMmu, "ppu_mmu", self);
+        }
+
+        pub fn get_oam_dma_mmu(self: *This) *OamDmaMmu {
+            return get_or_make(OamDmaMmu, "oam_dma_mmu", self);
         }
 
         pub fn get_cpu(self: *This) *Cpu {

@@ -6,7 +6,7 @@ const GenericRouter = router.Router;
 const GenericRange = router.Range;
 const GenericTargetField = router.TargetField;
 
-pub fn Mmio(Joypad: type, Serial: type, Timer: type, Interrupt: type, Apu: type, Ppu: type, BootRom: type) type {
+pub fn Mmio(Joypad: type, Serial: type, Timer: type, Interrupt: type, Apu: type, Ppu: type, OamDma: type) type {
     return struct {
         const This = @This();
 
@@ -16,7 +16,7 @@ pub fn Mmio(Joypad: type, Serial: type, Timer: type, Interrupt: type, Apu: type,
         interrupt: *Interrupt,
         apu: *Apu,
         ppu: *Ppu,
-        boot_rom: *BootRom,
+        oam_dma: *OamDma,
 
         const Invalid = struct {
             pub fn read(_: *This, _: u16) struct { MemoryFlag, u8 } {
@@ -40,7 +40,7 @@ pub fn Mmio(Joypad: type, Serial: type, Timer: type, Interrupt: type, Apu: type,
             interrupt,
             apu,
             ppu,
-            boot_rom,
+            oam_dma,
             invalid,
         };
 
@@ -75,19 +75,20 @@ pub fn Mmio(Joypad: type, Serial: type, Timer: type, Interrupt: type, Apu: type,
                     .target = .apu,
                 },
                 .{
+                    .start = 0x46, // within ppu range, priority because it's first here
+                    .end = 0x46,
+                    .target = .oam_dma,
+                },
+                .{
                     .start = 0x40,
                     .end = 0x4B,
                     .target = .ppu,
                 },
                 .{
-                    .start = 0x50,
-                    .end = 0x50,
-                    .target = .boot_rom,
-                },
-                .{
                     .start = 0x80,
                     .end = 0x80,
                     .target = .interrupt,
+                    .offset = 1,
                 },
             },
             .{
@@ -126,9 +127,9 @@ pub fn Mmio(Joypad: type, Serial: type, Timer: type, Interrupt: type, Apu: type,
                     .namespace = Ppu,
                 },
                 .{
-                    .target = .boot_rom,
-                    .field = "boot_rom",
-                    .namespace = BootRom,
+                    .target = .oam_dma,
+                    .field = "oam_dma",
+                    .namespace = OamDma,
                 },
                 .{
                     .target = .invalid,
@@ -145,7 +146,7 @@ pub fn Mmio(Joypad: type, Serial: type, Timer: type, Interrupt: type, Apu: type,
             interrupt: *Interrupt,
             apu: *Apu,
             ppu: *Ppu,
-            boot_rom: *BootRom,
+            oam_dma: *OamDma,
         ) This {
             return This{
                 .joypad = joypad,
@@ -154,7 +155,7 @@ pub fn Mmio(Joypad: type, Serial: type, Timer: type, Interrupt: type, Apu: type,
                 .interrupt = interrupt,
                 .apu = apu,
                 .ppu = ppu,
-                .boot_rom = boot_rom,
+                .oam_dma = oam_dma,
             };
         }
 
@@ -180,7 +181,6 @@ pub fn Mmio(Joypad: type, Serial: type, Timer: type, Interrupt: type, Apu: type,
 
 const TestContainer = @import("../../dependency_container.zig").Container(.{
     .apu = .dummy,
-    .boot_rom = .dummy,
     .joypad = .dummy,
     .ppu = .dummy,
     .serial = .dummy,
@@ -232,10 +232,6 @@ test "Mmio unit tests with Dummy" {
 
     _ = mmio.write(0x4B, 0xDE);
     try std.testing.expectEqual(.{ MemoryFlag{}, 0xDE }, mmio.read(0x4B));
-
-    // Test writing and reading boot_rom
-    _ = mmio.write(0x50, 0xF0);
-    try std.testing.expectEqual(.{ MemoryFlag{}, 0xF0 }, mmio.read(0x50));
 
     // Test reading unmapped address
     try std.testing.expectEqual(.{ MemoryFlag{ .illegal = true }, 0xFF }, mmio.read(0x60));

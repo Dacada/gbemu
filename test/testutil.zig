@@ -5,12 +5,12 @@ const InterruptKind = lib.interrupt_kind.InterruptKind;
 
 const Container = lib.Container(.{
     .interrupt = .mock,
-    .mmu = .mock,
+    .cpu_mmu = .mock,
     .debugger = .mock,
 });
 
 const Cpu = Container.Cpu;
-const Mmu = Container.Mmu;
+const Mmu = Container.CpuMmu;
 
 const logger = std.log.scoped(.testutil);
 
@@ -278,7 +278,7 @@ pub fn runTestCase(name: []const u8, program: []const u8, initial_state: *TestCp
     @memset(&Mmu.backing_array, 0);
     var container = Container.init();
     var cpu = container.get_cpu();
-    const mmu = container.get_mmu();
+    const mmu = container.get_cpu_mmu();
     zeroizeRegisters(cpu);
 
     try mapInitialState(cpu, mmu, initial_state, program);
@@ -303,7 +303,7 @@ pub fn runProgram(program: []const u8) !Cpu {
     var container = Container.init();
     var cpu = container.get_cpu();
     cpu.setBreakpointInstruction(0x40);
-    const mmu = container.get_mmu();
+    const mmu = container.get_cpu_mmu();
     zeroizeRegisters(cpu);
 
     for (program, 0..) |b, i| {

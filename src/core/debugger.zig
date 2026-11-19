@@ -429,7 +429,7 @@ pub const MockDebugger = struct {
 };
 
 const TestContainer = @import("../dependency_container.zig").Container(.{
-    .mmu = .mock,
+    .cpu_mmu = .mock,
     .cpu = .mock,
 });
 const TestDebugger = TestContainer.Debugger;

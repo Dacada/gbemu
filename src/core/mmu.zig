@@ -5,76 +5,49 @@ const router = @import("mmu/router.zig");
 const GenericRouter = router.Router;
 const GenericRange = router.Range;
 const GenericTargetField = router.TargetField;
+const PpuMode = @import("utils/mmio_register.zig").STAT.PPUMode;
 
 const logger = std.log.scoped(.mmu);
 
-// TODO: May need to make this non global
-// DMG ONLY -- In CGB, the second half is a switchable bank
-var static_wram: [0x2000]u8 = @splat(0x00);
-var static_init_wram: [0x2000]bool = @splat(false);
+const InvalidMemory = struct {
+    pub fn read(_: anytype, addr: u16) struct { MemoryFlag, u8 } {
+        logger.err("invalid memory access, addr: 0x{x}", .{addr});
+        return .{ .{ .illegal = true }, 0xFF };
+    }
 
-var static_hram: [0x7F]u8 = @splat(0x00);
-var static_init_hram: [0x7F]bool = @splat(false);
+    pub fn write(_: anytype, addr: u16, _: u8) MemoryFlag {
+        logger.err("invalid memory access, addr: 0x{x}", .{addr});
+        return .{ .illegal = true };
+    }
 
-pub fn Mmu(Cartridge: type, Ppu: type, Mmio: type) type {
+    pub fn peek(_: anytype, addr: u16) u8 {
+        logger.err("invalid memory access, addr: 0x{x}", .{addr});
+        return 0xFF;
+    }
+
+    pub fn poke(_: anytype, addr: u16, _: u8) void {
+        logger.err("invalid memory access, addr: 0x{x}", .{addr});
+    }
+};
+
+pub fn CpuMmu(PpuMmu_c: type, OamDmaMmu_c: type, Cartridge_c: type, InternalMemory_c: type, Mmio_c: type, warn: bool) type {
     return struct {
         const This = @This();
-
-        const Wram = struct {
-            pub fn read(_: *This, addr: u16) struct { MemoryFlag, u8 } {
-                const val = static_wram[addr];
-                const flags = MemoryFlag{ .uninitialized = !static_init_wram[addr] };
-                return .{ flags, val };
-            }
-
-            pub fn write(_: *This, addr: u16, val: u8) MemoryFlag {
-                static_wram[addr] = val;
-                static_init_wram[addr] = true;
-                return .{};
-            }
-
-            pub fn peek(_: *This, addr: u16) u8 {
-                return static_wram[addr];
-            }
-            pub fn poke(_: *This, addr: u16, val: u8) void {
-                static_wram[addr] = val;
-            }
-        };
-
-        const Hram = struct {
-            pub fn read(_: *This, addr: u16) struct { MemoryFlag, u8 } {
-                const val = static_hram[addr];
-                const flags = MemoryFlag{ .uninitialized = !static_init_hram[addr] };
-                return .{ flags, val };
-            }
-            pub fn write(_: *This, addr: u16, val: u8) MemoryFlag {
-                static_hram[addr] = val;
-                static_init_hram[addr] = true;
-                return .{};
-            }
-            pub fn peek(_: *This, addr: u16) u8 {
-                return static_hram[addr];
-            }
-            pub fn poke(_: *This, addr: u16, val: u8) void {
-                static_hram[addr] = val;
-            }
-        };
-
-        cart: *Cartridge,
-        ppu: *Ppu,
-        mmio: *Mmio,
-
-        flags: MemoryFlag,
 
         const Target = enum {
             cart_rom,
             cart_ram,
+
             vram,
-            oam,
-            forbidden,
-            mmio,
             wram,
             hram,
+
+            oam,
+            mmio,
+
+            forbidden,
+
+            invalid,
         };
 
         const Range = GenericRange(Target);
@@ -127,60 +100,85 @@ pub fn Mmu(Cartridge: type, Ppu: type, Mmio: type) type {
                     .end = 0xFFFE,
                     .target = .hram,
                 },
+                .{
+                    .start = 0xFFFF,
+                    .end = 0xFFFF,
+                    .target = .mmio,
+                    .offset = 0x80,
+                },
             },
             .{
-                .addr = 0x80,
-                .target = .mmio,
+                .addr = undefined,
+                .target = .invalid,
             },
             &[_]TargetField{
                 .{
                     .target = .cart_rom,
                     .field = "cart",
-                    .namespace = Cartridge.Rom,
+                    .namespace = Cartridge_c.Rom,
                 },
                 .{
                     .target = .cart_ram,
                     .field = "cart",
-                    .namespace = Cartridge.Ram,
+                    .namespace = Cartridge_c.Ram,
                 },
+
                 .{
                     .target = .vram,
-                    .field = "ppu",
-                    .namespace = Ppu.Vram,
+                    .field = "internal",
+                    .namespace = InternalMemory_c.Vram,
                 },
+                .{
+                    .target = .wram,
+                    .field = "internal",
+                    .namespace = InternalMemory_c.Wram,
+                },
+                .{
+                    .target = .hram,
+                    .field = "internal",
+                    .namespace = InternalMemory_c.Hram,
+                },
+
                 .{
                     .target = .oam,
-                    .field = "ppu",
-                    .namespace = Ppu.Oam,
-                },
-                .{
-                    .target = .forbidden,
-                    .field = "ppu",
-                    .namespace = Ppu.Forbidden,
+                    .field = "internal",
+                    .namespace = InternalMemory_c.Oam,
                 },
                 .{
                     .target = .mmio,
                     .field = "mmio",
-                    .namespace = Mmio,
+                    .namespace = Mmio_c,
                 },
                 .{
-                    .target = .wram,
-                    .field = null,
-                    .namespace = This.Wram,
+                    .target = .forbidden,
+                    .field = "internal",
+                    .namespace = InternalMemory_c.Forbidden,
                 },
+
                 .{
-                    .target = .hram,
+                    .target = .invalid,
                     .field = null,
-                    .namespace = This.Hram,
+                    .namespace = InvalidMemory,
                 },
             },
         );
 
-        pub inline fn init(cart: *Cartridge, ppu: *Ppu, mmio: *Mmio) This {
-            return This{
+        ppu_mmu: *PpuMmu_c,
+        oam_dma_mmu: *OamDmaMmu_c,
+        cart: *Cartridge_c,
+        internal: *InternalMemory_c,
+        mmio: *Mmio_c,
+
+        flags: MemoryFlag,
+
+        pub inline fn init(ppu_mmu: *PpuMmu_c, oam_dma_mmu: *OamDmaMmu_c, cart: *Cartridge_c, internal: *InternalMemory_c, mmio: *Mmio_c) This {
+            return .{
+                .ppu_mmu = ppu_mmu,
+                .oam_dma_mmu = oam_dma_mmu,
                 .cart = cart,
-                .ppu = ppu,
+                .internal = internal,
                 .mmio = mmio,
+
                 .flags = .{},
             };
         }
@@ -194,14 +192,71 @@ pub fn Mmu(Cartridge: type, Ppu: type, Mmio: type) type {
             _ = Router.dispatch(self, addr, .poke, val);
         }
 
+        fn busContention(self: *This, addr: u16, val: union(enum) { read: void, write: u8 }) ?u8 {
+            if (self.ppu_mmu.ppu_in_mode_3) {
+                if (addr >= 0x8000 and addr <= 0x9FFF) {
+                    if (warn) {
+                        switch (val) {
+                            .read => logger.warn("Read from address 0x{X:0>4} during PPU Mode3 operation results in invalid data", .{addr}),
+                            .write => |v| logger.warn("Write of 0x{X:0>2} to address 0x{X:0>4} during PPU Mode3 operation is ignored", .{ v, addr }),
+                        }
+                    }
+                    return 0xFF;
+                }
+            }
+
+            if (self.ppu_mmu.ppu_in_mode_2) {
+                if (addr >= 0xFE00 and addr <= 0xFE9F) {
+                    if (warn) {
+                        switch (val) {
+                            .read => logger.warn("Read from address 0x{X:0>4} during PPU Mode2 operation results in invalid data", .{addr}),
+                            .write => |v| logger.warn("Write of 0x{X:0>2} to address 0x{X:0>4} during PPU Mode2 operation is ignored", .{ v, addr }),
+                        }
+                    }
+                    return 0xFF;
+                }
+            }
+
+            if (self.oam_dma_mmu.bus_state) |state| {
+                if (state.hiaddr <= 0x7F or state.hiaddr >= 0xA0) {
+                    if (addr <= 0x7FFF or (addr >= 0xA000 and addr <= 0xFDFF)) {
+                        if (warn) {
+                            switch (val) {
+                                .read => logger.warn("Read from address 0x{X:0>4} during OAM DMA operation results in bus-conflicted data", .{addr}),
+                                .write => |v| logger.warn("Write of 0x{X:0>2} to address 0x{X:0>4} during OAM DMA operation is ignored", .{ v, addr }),
+                            }
+                        }
+                        return state.data;
+                    }
+                }
+                if (state.hiaddr >= 0x80 and state.hiaddr <= 0x9F) {
+                    if (addr >= 0x8000 and addr <= 0x9FFF) {
+                        if (warn) {
+                            switch (val) {
+                                .read => logger.warn("Read from address 0x{X:0>4} during OAM DMA operation results in bus-conflicted data", .{addr}),
+                                .write => |v| logger.warn("Write of 0x{X:0>2} to address 0x{X:0>4} during OAM DMA operation results is ignored", .{ v, addr }),
+                            }
+                        }
+                        return state.data;
+                    }
+                }
+            }
+
+            return null;
+        }
+
         pub fn read(self: *This, addr: u16) u8 {
+            if (self.busContention(addr, .{ .read = {} })) |val| {
+                return val;
+            }
+
             const flags, const ret = Router.dispatch(self, addr, .read, undefined);
             self.flags = flags;
 
-            if (self.flags.illegal) {
+            if (warn and self.flags.illegal) {
                 logger.warn("Illegal read from address 0x{X:0>4}", .{addr});
             }
-            if (self.flags.uninitialized) {
+            if (warn and self.flags.uninitialized) {
                 logger.warn("Uninitialized read from address 0x{X:0>4}", .{addr});
             }
 
@@ -209,10 +264,14 @@ pub fn Mmu(Cartridge: type, Ppu: type, Mmio: type) type {
         }
 
         pub fn write(self: *This, addr: u16, val: u8) void {
+            if (self.busContention(addr, .{ .write = val }) != null) {
+                return;
+            }
+
             const flags, _ = Router.dispatch(self, addr, .write, val);
             self.flags = flags;
 
-            if (self.flags.illegal) {
+            if (warn and self.flags.illegal) {
                 logger.warn("Illegal write of 0x{X:0>2} to address 0x{X:0>4}", .{ val, addr });
             }
         }
@@ -220,6 +279,243 @@ pub fn Mmu(Cartridge: type, Ppu: type, Mmio: type) type {
         pub fn dumpMemory(self: *This, start: u16, buff: []u8) void {
             for (0..buff.len) |i| {
                 buff[i] = self.peek(start + @as(u16, @intCast(i)));
+            }
+        }
+    };
+}
+
+pub fn PpuMmu(OamDmaMmu_c: type, InternalMemory_c: type, warn: bool) type {
+    return struct {
+        const This = @This();
+
+        oam_dma_mmu: *OamDmaMmu_c,
+        internal_memory: *InternalMemory_c,
+
+        ppu_in_mode_3: bool,
+        ppu_in_mode_2: bool,
+
+        flags: MemoryFlag,
+
+        pub inline fn init(oam_dma_mmu: *OamDmaMmu_c, internal_memory: *InternalMemory_c) This {
+            return .{
+                .oam_dma_mmu = oam_dma_mmu,
+                .internal_memory = internal_memory,
+
+                .ppu_in_mode_2 = false,
+                .ppu_in_mode_3 = false,
+
+                .flags = .{},
+            };
+        }
+
+        pub inline fn update(self: *This, mode: PpuMode) void {
+            self.ppu_in_mode_2 = mode == .Mode2;
+            self.ppu_in_mode_3 = mode == .Mode3;
+        }
+
+        pub fn read_oam(self: *This, addr: u8) struct { u8, u8 } {
+            if (self.oam_dma_mmu.bus_state) |state| {
+                if (self.ppu_in_mode_2) {
+                    if (warn) {
+                        logger.warn("Oam read from PPU mode2 results in invalid data", .{});
+                    }
+                    return .{ 0xFF, 0xFF };
+                }
+
+                if (warn) {
+                    logger.warn("Oam read from PPU mode3 results in bus-conflicted data", .{});
+                }
+                return .{ state.data, state.data };
+            }
+
+            const actual_addr_1: u16 = addr;
+            const actual_addr_2 = actual_addr_1 + 1;
+
+            const flags1, const val1 = InternalMemory_c.Oam.read(self.internal_memory, actual_addr_1);
+            const flags2, const val2 = InternalMemory_c.Oam.read(self.internal_memory, actual_addr_2);
+
+            if (warn and flags1.illegal) {
+                logger.warn("Illegal read from relative OAM address 0x{X:0>4}", .{actual_addr_1});
+            }
+            if (warn and flags1.uninitialized) {
+                logger.warn("Uninitialized read from relative OAM address 0x{X:0>4}", .{actual_addr_1});
+            }
+
+            if (warn and flags2.illegal) {
+                logger.warn("Illegal read from relative OAM address 0x{X:0>4}", .{actual_addr_2});
+            }
+            if (warn and flags2.uninitialized) {
+                logger.warn("Uninitialized read from relative OAM address 0x{X:0>4}", .{actual_addr_2});
+            }
+
+            self.flags.illegal = flags1.illegal or flags2.illegal;
+            self.flags.uninitialized = flags1.uninitialized or flags2.uninitialized;
+
+            return .{ val1, val2 };
+        }
+
+        pub fn read_vram(self: *This, addr: u16) u8 {
+            if (self.oam_dma_mmu.bus_state) |state| {
+                if (state.hiaddr >= 0x80 and state.hiaddr <= 0x9F) {
+                    // TODO: May corrupt the OAM write? Unclear. Read apparently should go through? Also unclear.
+                }
+            }
+
+            const flags, const val = InternalMemory_c.Vram.read(addr);
+
+            self.flags = flags;
+
+            if (warn and self.flags.illegal) {
+                logger.warn("Illegal read from relative VRAM address 0x{X:0>4}", .{addr});
+            }
+            if (warn and self.flags.uninitialized) {
+                logger.warn("Uninitialized read from relative VRAM address 0x{X:0>4}", .{addr});
+            }
+
+            return val;
+        }
+    };
+}
+
+pub fn OamDmaMmu(Cartridge_c: type, InternalMemory_c: type, warn: bool) type {
+    return struct {
+        const This = @This();
+
+        const Target = enum {
+            cart_rom,
+            cart_ram,
+
+            vram,
+
+            invalid,
+        };
+
+        const Range = GenericRange(Target);
+        const TargetField = GenericTargetField(Target);
+        const Router = GenericRouter(
+            Target,
+            &[_]Range{
+                .{
+                    .start = 0x0000,
+                    .end = 0x7FFF,
+                    .target = .cart_rom,
+                },
+                .{
+                    .start = 0x8000,
+                    .end = 0x9FFF,
+                    .target = .vram,
+                },
+                .{
+                    .start = 0xA000,
+                    .end = 0xFFFF,
+                    .target = .cart_ram,
+                },
+            },
+            .{
+                .addr = undefined,
+                .target = .invalid,
+            },
+            &[_]TargetField{
+                .{
+                    .target = .cart_rom,
+                    .field = "cart",
+                    .namespace = Cartridge_c.Rom,
+                },
+                .{
+                    .target = .cart_ram,
+                    .field = "cart",
+                    .namespace = Cartridge_c.Ram,
+                },
+
+                .{
+                    .target = .vram,
+                    .field = "internal",
+                    .namespace = InternalMemory_c.Vram,
+                },
+
+                .{
+                    .target = .invalid,
+                    .field = null,
+                    .namespace = InvalidMemory,
+                },
+            },
+        );
+
+        cart: *Cartridge_c,
+        internal: *InternalMemory_c,
+
+        flags: MemoryFlag,
+
+        bus_state: ?struct {
+            hiaddr: u8,
+            data: u8,
+        },
+
+        pub inline fn init(cart: *Cartridge_c, internal: *InternalMemory_c) This {
+            return .{
+                .cart = cart,
+                .internal = internal,
+
+                .flags = .{},
+
+                .bus_state = null,
+            };
+        }
+
+        pub fn transferOngoing(self: *This, hiaddr: u8) void {
+            self.bus_state = .{
+                .hiaddr = hiaddr,
+                .data = 0,
+            };
+        }
+
+        pub fn transferUpdate(self: *This, data: u8) void {
+            if (self.bus_state) |*state| {
+                state.data = data;
+            }
+        }
+
+        pub fn transferEnd(self: *This) void {
+            self.bus_state = null;
+        }
+
+        pub fn peek(self: *This, addr: u16) u8 {
+            _, const ret = Router.dispatch(self, addr, .peek, undefined);
+            return ret;
+        }
+
+        pub fn poke(self: *This, addr: u16, val: u8) void {
+            _ = Router.dispatch(self, addr, .poke, val);
+        }
+
+        pub fn read(self: *This, addr: u16) u8 {
+            if (self.busContention(addr, .{ .read = {} })) |val| {
+                return val;
+            }
+
+            const flags, const ret = Router.dispatch(self, addr, .read, undefined);
+            self.flags = flags;
+
+            if (warn and self.flags.illegal) {
+                logger.warn("Illegal read from address 0x{X:0>4}", .{addr});
+            }
+            if (warn and self.flags.uninitialized) {
+                logger.warn("Uninitialized read from address 0x{X:0>4}", .{addr});
+            }
+
+            return ret;
+        }
+
+        pub fn write(self: *This, addr: u16, val: u8) void {
+            if (self.busContention(addr, .{ .write = val }) != null) {
+                return;
+            }
+
+            const flags, _ = Router.dispatch(self, addr, .write, val);
+            self.flags = flags;
+
+            if (warn and self.flags.illegal) {
+                logger.warn("Illegal write of 0x{X:0>2} to address 0x{X:0>4}", .{ val, addr });
             }
         }
     };

@@ -3,12 +3,12 @@ const lib = @import("lib");
 
 const Container = lib.Container(.{
     .cpu = .real_nowarn,
-    .mmu = .mock,
+    .cpu_mmu = .mock,
     .debugger = .mock,
 });
 const InterruptKind = lib.core.InterruptKind;
 const Cpu = Container.Cpu;
-const Mmu = Container.Mmu;
+const Mmu = Container.CpuMmu;
 
 fn runInstructions(cpu: *Cpu, num: usize) !void {
     for (0..num) |_| {
@@ -42,7 +42,7 @@ fn testInterrupt(target: InterruptKind, targetAddr: u16) !void {
     var cpu = container.get_cpu();
     cpu.setBreakpointInstruction(0xAA);
     var intr = container.get_interrupt();
-    var mmu = container.get_mmu();
+    var mmu = container.get_cpu_mmu();
 
     cpu.reg.pc = 0x100;
     cpu.reg.sp.setAll(0xFFFE);

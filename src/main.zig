@@ -31,7 +31,7 @@ pub fn main(init: std.process.Init) !void {
     const cart = container.get_cartridge();
     try cart.loadFromBuffer(&romBuffer, null);
 
-    const mmu = container.get_mmu();
+    const mmu = container.get_cpu_mmu();
     Emulator.initializeMemory(mmu);
 
     var cpu = container.get_cpu();

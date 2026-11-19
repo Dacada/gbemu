@@ -4,7 +4,6 @@ const lib = @import("lib");
 const Container = lib.Container(.{
     .apu = .mock,
     .audio_backend = .nil,
-    .boot_rom = .dummy,
     .cartridge = .dummy,
     .cpu = .mock,
     .interrupt = .mock,
@@ -16,7 +15,7 @@ const Container = lib.Container(.{
 
     // almost everything gets mocked, so making the real components explicit too
     .mmio = .real,
-    .mmu = .real,
+    .cpu_mmu = .real,
     .scheduler = .real,
     .serial = .real,
 });
@@ -33,7 +32,7 @@ fn spin(emu: *Emulator, ticks: usize) !void {
 test "serial transfer" {
     var container = Container.init();
     const emu = container.get_emulator();
-    var mmu = container.get_mmu();
+    var mmu = container.get_cpu_mmu();
     const serial = container.get_serial();
     const sched = container.get_scheduler();
 

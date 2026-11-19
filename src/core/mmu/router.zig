@@ -1,11 +1,20 @@
 const MemoryFlag = @import("../utils/MemoryFlag.zig");
 
 pub fn Range(Target: type) type {
-    return struct { start: u16, end: u16, target: Target };
+    return struct {
+        start: u16,
+        end: u16,
+        target: Target,
+        offset: u16 = 0,
+    };
 }
 
 pub fn TargetField(Target: type) type {
-    return struct { target: Target, field: ?[]const u8, namespace: type };
+    return struct {
+        target: Target,
+        field: ?[]const u8,
+        namespace: type,
+    };
 }
 
 pub fn Router(
@@ -25,7 +34,7 @@ pub fn Router(
         inline fn decode(addr: u16) struct { u16, Target } {
             inline for (ranges) |range| {
                 if (addr >= range.start and addr <= range.end) {
-                    return .{ addr - range.start, range.target };
+                    return .{ addr - range.start + range.offset, range.target };
                 }
             }
             return .{ nomatch.addr, nomatch.target };

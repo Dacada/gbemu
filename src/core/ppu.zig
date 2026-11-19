@@ -15,99 +15,32 @@ const OBP1 = mmio_register.OBP1;
 
 const logger = std.log.scoped(.ppu);
 
-// TODO: this may need to be non global
-var static_vram: [0x2000]u8 = undefined;
-var static_init_vram: [0x2000]bool = @splat(false);
-
-var static_oam: [0xA0]u8 = undefined;
-var static_init_oam: [0xA0]bool = @splat(false);
-
-pub fn Ppu(VideoBackend: type, Interrupt: type, warn: bool) type {
+pub fn Ppu(VideoBackend: type, Interrupt: type, Mmu: type, warn: bool) type {
     return struct {
         const This = @This();
 
-        pub const Vram = struct {
-            pub fn read(_: *This, addr: u16) struct { MemoryFlag, u8 } {
-                const val = static_vram[addr];
-                const flags = MemoryFlag{ .uninitialized = !static_init_vram[addr] };
-                return .{ flags, val };
-            }
-
-            pub fn write(_: *This, addr: u16, val: u8) MemoryFlag {
-                static_vram[addr] = val;
-                static_init_vram[addr] = true;
-                return .{};
-            }
-
-            pub fn peek(_: *This, addr: u16) u8 {
-                return static_vram[addr];
-            }
-
-            pub fn poke(_: *This, addr: u16, val: u8) void {
-                static_vram[addr] = val;
-            }
-        };
-
-        pub const Oam = struct {
-            const ObjectAttrs = packed struct(u8) {
-                const Palette = enum(u1) {
-                    obp0 = 0,
-                    obp1 = 1,
-                };
-
-                const Flipped = enum(u1) {
-                    normal = 0,
-                    flipped = 1,
-                };
-
-                const Priority = enum(u1) {
-                    none = 0,
-                    bg_window_drawn_over = 1,
-                };
-
-                _: u3 = 0b111, // DMG only -- palette for CGB
-                __: u1 = 1, // DMG only -- VRAM bank for CGB
-                palette: Palette, // DMG only -- Unused on CGB
-                xflip: Flipped,
-                yflip: Flipped,
-                priority: Priority,
+        const ObjectAttrs = packed struct(u8) {
+            const Palette = enum(u1) {
+                obp0 = 0,
+                obp1 = 1,
             };
 
-            pub fn read(_: *This, addr: u16) struct { MemoryFlag, u8 } {
-                const val = static_oam[addr];
-                const flags = MemoryFlag{ .uninitialized = !static_init_oam[addr] };
-                return .{ flags, val };
-            }
+            const Flipped = enum(u1) {
+                normal = 0,
+                flipped = 1,
+            };
 
-            pub fn write(_: *This, addr: u16, val: u8) MemoryFlag {
-                static_oam[addr] = val;
-                static_init_oam[addr] = true;
-                return .{};
-            }
+            const Priority = enum(u1) {
+                none = 0,
+                bg_window_drawn_over = 1,
+            };
 
-            pub fn peek(_: *This, addr: u16) u8 {
-                return static_oam[addr];
-            }
-
-            pub fn poke(_: *This, addr: u16, val: u8) void {
-                static_oam[addr] = val;
-            }
-        };
-
-        pub const Forbidden = struct {
-            pub fn read(_: *This, _: u16) struct { MemoryFlag, u8 } {
-                return .{ MemoryFlag{ .illegal = true }, 0xFF };
-            }
-
-            pub fn write(_: *This, _: u16, _: u8) MemoryFlag {
-                return .{ .illegal = true };
-            }
-
-            pub fn peek(_: *This, _: u16) u8 {
-                return 0xFF;
-            }
-
-            pub fn poke(_: *This, _: u16, _: u8) void {}
+            _: u3 = 0b111, // DMG only -- palette for CGB
+            __: u1 = 1, // DMG only -- VRAM bank for CGB
+            palette: Palette, // DMG only -- Unused on CGB
+            xflip: Flipped,
+            yflip: Flipped,
+            priority: Priority,
         };
 
         const Mode = union(STAT.PPUMode) {
@@ -206,8 +139,7 @@ pub fn Ppu(VideoBackend: type, Interrupt: type, warn: bool) type {
 
                 switch (self.state) {
                     .read_next => {
-                        _, self.current.y = Oam.read(ppu, self.oam_addr);
-                        _, self.current.x = Oam.read(ppu, self.oam_addr + 1);
+                        self.current.y, self.current.x = ppu.mmu.read_oam(self.oam_addr);
                         self.state = .write_next;
                     },
                     .write_next => {
@@ -251,8 +183,8 @@ pub fn Ppu(VideoBackend: type, Interrupt: type, warn: bool) type {
         const Mode3 = struct {
             const Pixel = packed struct(u4) {
                 color_idx: u2,
-                palette: Oam.ObjectAttrs.Palette,
-                priority: Oam.ObjectAttrs.Priority,
+                palette: ObjectAttrs.Palette,
+                priority: ObjectAttrs.Priority,
             };
 
             const FIFO = struct {
@@ -345,7 +277,7 @@ pub fn Ppu(VideoBackend: type, Interrupt: type, warn: bool) type {
                     data_low: u8,
 
                     pixels: if (which == .win_bg) [8]Pixel else void,
-                    attrs: if (which == .obj) Oam.ObjectAttrs else void,
+                    attrs: if (which == .obj) ObjectAttrs else void,
                     virgin: if (which == .win_bg) bool else void,
                     obj_idx: if (which == .obj) u8 else void,
 
@@ -436,14 +368,13 @@ pub fn Ppu(VideoBackend: type, Interrupt: type, warn: bool) type {
                     }
 
                     fn tick_objects_fetch_tile_2(self: *ThisFetcher, ppu: *const This) State {
-                        _, self.tilenum = Oam.read(ppu, self.addr);
-                        _, const attrs = Oam.read(ppu, self.addr + 1);
+                        self.tilenum, const attrs = ppu.mmu.read_oam(self.addr);
                         self.attrs = @bitCast(attrs);
                         return .fetch_data_low_1;
                     }
 
                     fn tick_fetch_tile_2(self: *ThisFetcher, ppu: *const This) State {
-                        _, self.tilenum = Vram.read(ppu, self.addr);
+                        self.tilenum = ppu.mmu.read_vram(ppu, self.addr);
                         return .fetch_data_low_1;
                     }
 
@@ -490,7 +421,7 @@ pub fn Ppu(VideoBackend: type, Interrupt: type, warn: bool) type {
                     }
 
                     fn tick_fetch_data_low_2(self: *ThisFetcher, ppu: *const This) State {
-                        _, self.data_low = Vram.read(ppu, self.addr);
+                        self.data_low = ppu.mmu.read_vram(ppu, self.addr);
                         return .fetch_data_high_1;
                     }
 
@@ -500,7 +431,7 @@ pub fn Ppu(VideoBackend: type, Interrupt: type, warn: bool) type {
                     }
 
                     fn tick_fetch_data_high_2(self: *ThisFetcher, ppu: *const This) State {
-                        _, self.data_high = Vram.read(ppu, self.addr);
+                        self.data_high = ppu.mmu.read_vram(ppu, self.addr);
 
                         if (which == .win_bg and self.virgin) {
                             self.virgin = false;
@@ -804,8 +735,9 @@ pub fn Ppu(VideoBackend: type, Interrupt: type, warn: bool) type {
 
         video_backend: *VideoBackend,
         interrupt: *Interrupt,
+        mmu: *Mmu,
 
-        pub fn init(video_backend: *VideoBackend, interrupt: *Interrupt) This {
+        pub fn init(video_backend: *VideoBackend, interrupt: *Interrupt, mmu: *Mmu) This {
             return This{
                 .enabled = .init(false),
 
@@ -873,6 +805,7 @@ pub fn Ppu(VideoBackend: type, Interrupt: type, warn: bool) type {
 
                 .video_backend = video_backend,
                 .interrupt = interrupt,
+                .mmu = mmu,
             };
         }
 

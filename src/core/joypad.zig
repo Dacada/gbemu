@@ -169,7 +169,7 @@ const std = @import("std");
 
 const TestContainer = @import("../dependency_container.zig").Container(.{
     .interrupt = .mock,
-    .joypad_backend = .mock_nil,
+    .joypad_backend = .mock,
 });
 
 fn init_joypad(joypad: *TestContainer.Joypad) void {
