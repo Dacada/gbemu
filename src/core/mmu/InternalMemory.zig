@@ -133,3 +133,93 @@ pub fn setMemory(self: *This, vram: []u8, wram: []u8, hram: []u8, oam: []u8) !vo
     @memset(self.hram_init, 0x00);
     @memset(self.oam_init, 0x00);
 }
+
+var mock_vram: [VRAM_SIZE * 2]u8 = undefined;
+var mock_wram: [WRAM_SIZE * 2]u8 = undefined;
+var mock_hram: [HRAM_SIZE * 2]u8 = undefined;
+var mock_oam: [OAM_SIZE * 2]u8 = undefined;
+const TestWram = Interface("wram");
+
+test "read" {
+    var memory = This.init();
+    try memory.setMemory(&mock_vram, &mock_wram, &mock_hram, &mock_oam);
+
+    // Uninitialized memory.
+    memory.wram[0] = 0x12;
+
+    const flags1, const val1 = TestWram.read(&memory, 0);
+    try std.testing.expectEqual(@as(u8, 0x12), val1);
+    try std.testing.expectEqual(
+        MemoryFlag{ .uninitialized = true },
+        flags1,
+    );
+
+    // Initialized memory.
+    memory.wram[0] = 0x34;
+    memory.wram_init[0] = 0xFF;
+
+    const flags2, const val2 = Wram.read(&memory, 0);
+    try std.testing.expectEqual(@as(u8, 0x34), val2);
+    try std.testing.expectEqual(MemoryFlag{}, flags2);
+
+    // Out-of-bounds read.
+    const flags3, const val3 = Wram.read(&memory, This.WRAM_SIZE);
+    try std.testing.expectEqual(@as(u8, 0xFF), val3);
+    try std.testing.expectEqual(
+        MemoryFlag{ .illegal = true },
+        flags3,
+    );
+}
+
+test "internal memory - write" {
+    var memory = This.init();
+    try memory.setMemory(&mock_vram, &mock_wram, &mock_hram, &mock_oam);
+
+    const flags1 = TestWram.write(&memory, 0, 0x42);
+
+    try std.testing.expectEqual(MemoryFlag{}, flags1);
+    try std.testing.expectEqual(@as(u8, 0x42), memory.wram[0]);
+    try std.testing.expectEqual(@as(u8, 0xFF), memory.wram_init[0]);
+
+    // Out-of-bounds writes must not modify memory.
+    const flags2 = TestWram.write(&memory, This.WRAM_SIZE, 0x99);
+
+    try std.testing.expectEqual(
+        MemoryFlag{ .illegal = true },
+        flags2,
+    );
+    try std.testing.expectEqual(@as(u8, 0x42), memory.wram[0]);
+}
+
+test "internal memory - peek" {
+    var memory = This.init();
+    try memory.setMemory(&mock_vram, &mock_wram, &mock_hram, &mock_oam);
+
+    memory.wram[0] = 0x56;
+
+    try std.testing.expectEqual(@as(u8, 0x56), TestWram.peek(&memory, 0));
+    try std.testing.expectEqual(
+        @as(u8, 0xFF),
+        TestWram.peek(&memory, This.WRAM_SIZE),
+    );
+
+    // Peek must not mark memory as initialized.
+    try std.testing.expectEqual(@as(u8, 0x00), memory.wram_init[0]);
+}
+
+test "internal memory - poke" {
+    var memory = This.init();
+    try memory.setMemory(&mock_vram, &mock_wram, &mock_hram, &mock_oam);
+
+    TestWram.poke(&memory, 0, 0x78);
+
+    try std.testing.expectEqual(@as(u8, 0x78), memory.wram[0]);
+
+    // Poke must not mark memory as initialized.
+    try std.testing.expectEqual(@as(u8, 0x00), memory.wram_init[0]);
+
+    // Out-of-bounds poke must do nothing.
+    TestWram.poke(&memory, This.WRAM_SIZE, 0x99);
+
+    try std.testing.expectEqual(@as(u8, 0x78), memory.wram[0]);
+}
