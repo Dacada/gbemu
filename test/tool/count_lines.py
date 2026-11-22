@@ -5,7 +5,7 @@ import re
 import sys
 
 TEST_START_RE = re.compile(r'\btest\b[^{]*{', re.MULTILINE)
-TOOLING_FILENAMES = ["build.zig", "assembler.zig", "tracker.zig"]
+TOOLING_FILENAMES = ["build.zig"]
 
 def strip_test_blocks(text: str) -> str:
     """
@@ -77,17 +77,17 @@ def file_should_be_included(path: str, include_tests: bool, include_tooling: boo
     base = os.path.basename(path)
     if should_skip_path_component(base):
         return False
-    if not base.endswith('.zig'):
+    if not base.endswith('.zig') and not base.endswith('.py') and not base.endswith('.sh'):
         return False
     if not include_tests and ('test' in base):
         return False
-    if not include_tooling and base in TOOLING_FILENAMES:
+    if not include_tooling and ('tool' in path or base in TOOLING_FILENAMES):
         return False
     return True
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Count lines in .zig files recursively (similar to wc)."
+        description="Count lines in repository files recursively (similar to wc)."
     )
     parser.add_argument(
         "--include-tests",
