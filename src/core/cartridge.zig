@@ -51,6 +51,7 @@ pub fn Cartridge(comptime warn: bool) type {
             pub fn peek(_: *This, addr: u16) u8 {
                 return static_rom[addr];
             }
+
             pub fn poke(_: *This, addr: u16, val: u8) void {
                 static_rom[addr] = val;
             }
@@ -72,9 +73,26 @@ pub fn Cartridge(comptime warn: bool) type {
             pub fn peek(_: *This, addr: u16) u8 {
                 return static_ram[addr];
             }
+
             pub fn poke(_: *This, addr: u16, val: u8) void {
                 static_ram[addr] = val;
             }
+        };
+
+        pub const Oob = struct {
+            pub fn read(_: *This, _: u16) struct { MemoryFlag, u8 } {
+                return .{ .{ .illegal = true }, 0xFF };
+            }
+
+            pub fn write(_: *This, _: u16, _: u8) MemoryFlag {
+                return .{ .illegal = true };
+            }
+
+            pub fn peek(_: *This, _: u16) u8 {
+                return 0xFF;
+            }
+
+            pub fn poke(_: *This, _: u16, _: u8) void {}
         };
 
         pub fn init() This {
@@ -175,7 +193,7 @@ pub fn Cartridge(comptime warn: bool) type {
     };
 }
 
-var mock_static_memory: [0xA000]u8 = @splat(0xAA);
+var mock_static_memory: [0x10000]u8 = @splat(0xAA);
 
 pub const MockCartridge = struct {
     pub const Rom = struct {
@@ -189,11 +207,11 @@ pub const MockCartridge = struct {
             return .{};
         }
 
-        pub fn peek(_: *Cartridge, addr: u16) u8 {
+        pub fn peek(_: *MockCartridge, addr: u16) u8 {
             return mock_static_memory[addr];
         }
 
-        pub fn poke(_: *Cartridge, addr: u16, val: u8) void {
+        pub fn poke(_: *MockCartridge, addr: u16, val: u8) void {
             mock_static_memory[addr] = val;
         }
     };
@@ -209,12 +227,32 @@ pub const MockCartridge = struct {
             return .{};
         }
 
-        pub fn peek(_: *Cartridge, addr: u16) u8 {
+        pub fn peek(_: *MockCartridge, addr: u16) u8 {
             return mock_static_memory[addr + 0x8000];
         }
 
-        pub fn poke(_: *Cartridge, addr: u16, val: u8) void {
+        pub fn poke(_: *MockCartridge, addr: u16, val: u8) void {
             mock_static_memory[addr + 0x8000] = val;
+        }
+    };
+
+    pub const Oob = struct {
+        pub fn read(_: *MockCartridge, addr: u16) struct { MemoryFlag, u8 } {
+            const val = mock_static_memory[addr + 0xC000];
+            return .{ .{ .illegal = true }, val };
+        }
+
+        pub fn write(_: *MockCartridge, addr: u16, val: u8) MemoryFlag {
+            mock_static_memory[addr + 0xC000] = val;
+            return .{ .illegal = true };
+        }
+
+        pub fn peek(_: *MockCartridge, addr: u16) u8 {
+            return mock_static_memory[addr + 0xC000];
+        }
+
+        pub fn poke(_: *MockCartridge, addr: u16, val: u8) void {
+            mock_static_memory[addr + 0xC000] = val;
         }
     };
 };

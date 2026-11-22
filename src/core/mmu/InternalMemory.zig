@@ -1,37 +1,65 @@
+const std = @import("std");
 const MemoryFlag = @import("../utils/MemoryFlag.zig");
 
 const This = @This();
 
 const Error = error{ VramTooSmall, WramTooSmall, HramTooSmall, OamTooSmall };
 
-fn Interface(ram: []const u8, ram_init: []const u8) type {
+pub const VRAM_SIZE = 0x2000;
+pub const WRAM_SIZE = 0x2000;
+pub const HRAM_SIZE = 0x7F;
+pub const OAM_SIZE = 0xA0;
+
+fn Interface(ram: []const u8) type {
+    const ram_init = ram ++ "_init";
+
+    var ram_upper_array: [ram.len * 2]u8 = undefined;
+    const ram_upper = comptime std.ascii.upperString(&ram_upper_array, ram);
+
+    const size = @field(This, ram_upper ++ "_SIZE");
+
     return struct {
         pub fn read(self: *This, addr: u16) struct { MemoryFlag, u8 } {
+            if (addr >= size) {
+                return .{ .{ .illegal = true }, 0xFF };
+            }
+
             const val = @field(self, ram)[addr];
             const flags = MemoryFlag{ .uninitialized = @field(self, ram_init)[addr] != 0xFF };
             return .{ flags, val };
         }
 
         pub fn write(self: *This, addr: u16, val: u8) MemoryFlag {
+            if (addr >= size) {
+                return .{ .illegal = true };
+            }
+
             @field(self, ram)[addr] = val;
             @field(self, ram_init)[addr] = 0xFF;
             return .{};
         }
 
         pub fn peek(self: *This, addr: u16) u8 {
+            if (addr >= size) {
+                return 0xFF;
+            }
+
             return @field(self, ram)[addr];
         }
 
         pub fn poke(self: *This, addr: u16, val: u8) void {
+            if (addr >= size) {
+                return;
+            }
             @field(self, ram)[addr] = val;
         }
     };
 }
 
-pub const Vram = Interface("vram", "vram_init");
-pub const Wram = Interface("wram", "wram_init");
-pub const Hram = Interface("hram", "hram_init");
-pub const Oam = Interface("oam", "oam_init");
+pub const Vram = Interface("vram");
+pub const Wram = Interface("wram");
+pub const Hram = Interface("hram");
+pub const Oam = Interface("oam");
 
 pub const Forbidden = struct {
     pub fn read(_: *This, _: u16) struct { MemoryFlag, u8 } {
@@ -48,11 +76,6 @@ pub const Forbidden = struct {
 
     pub fn poke(_: *This, _: u16, _: u8) void {}
 };
-
-pub const VRAM_SIZE = 0x2000;
-pub const WRAM_SIZE = 0x2000;
-pub const HRAM_SIZE = 0x7F;
-pub const OAM_SIZE = 0xA0;
 
 vram: []u8,
 vram_init: []u8,

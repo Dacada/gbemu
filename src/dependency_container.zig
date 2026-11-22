@@ -105,7 +105,7 @@ pub fn Container(comptime cfg: ContainerConfig) type {
     const Dummy = mmu.Dummy(false);
     const DummyWithTickArgument = mmu.Dummy(true);
 
-    const InternalMemory = @import("core/mmu/InternalMemory.zig");
+    const c_InternalMemory = @import("core/mmu/InternalMemory.zig");
 
     const c_JoypadBackend = switch (cfg.joypad_backend) {
         .nil => @import("backends/joypad/Null.zig"),
@@ -161,15 +161,15 @@ pub fn Container(comptime cfg: ContainerConfig) type {
     };
 
     const c_OamDmaMmu = switch (cfg.oam_dma_mmu) {
-        .real => mmu.OamDmaMmu(c_Cartridge, InternalMemory, true),
-        .real_nowarn => mmu.OamDmaMmu(c_Cartridge, InternalMemory, false),
+        .real => mmu.OamDmaMmu(c_Cartridge, c_InternalMemory, true),
+        .real_nowarn => mmu.OamDmaMmu(c_Cartridge, c_InternalMemory, false),
         .mock => mmu.MockMmu,
         .dummy => Dummy,
     };
 
     const c_PpuMmu = switch (cfg.ppu_mmu) {
-        .real => mmu.PpuMmu(c_OamDmaMmu, InternalMemory, true),
-        .real_nowarn => mmu.PpuMmu(c_OamDmaMmu, InternalMemory, false),
+        .real => mmu.PpuMmu(c_OamDmaMmu, c_InternalMemory, true),
+        .real_nowarn => mmu.PpuMmu(c_OamDmaMmu, c_InternalMemory, false),
         .mock => mmu.MockMmu,
         .dummy => Dummy,
     };
@@ -191,8 +191,8 @@ pub fn Container(comptime cfg: ContainerConfig) type {
     };
 
     const c_CpuMmu = switch (cfg.cpu_mmu) {
-        .real => mmu.CpuMmu(c_PpuMmu, c_OamDmaMmu, c_Cartridge, InternalMemory, c_Mmio, true),
-        .real_nowarn => mmu.CpuMmu(c_PpuMmu, c_OamDmaMmu, c_Cartridge, InternalMemory, c_Mmio, false),
+        .real => mmu.CpuMmu(c_PpuMmu, c_OamDmaMmu, c_Cartridge, c_InternalMemory, c_Mmio, true),
+        .real_nowarn => mmu.CpuMmu(c_PpuMmu, c_OamDmaMmu, c_Cartridge, c_InternalMemory, c_Mmio, false),
         .mock => mmu.MockMmu,
         .dummy => Dummy,
     };
@@ -213,6 +213,7 @@ pub fn Container(comptime cfg: ContainerConfig) type {
     return struct {
         const This = @This();
 
+        pub const InternalMemory = c_InternalMemory;
         pub const JoypadBackend = c_JoypadBackend;
         pub const AudioBackend = c_AudioBackend;
         pub const VideoBackend = c_VideoBackend;
