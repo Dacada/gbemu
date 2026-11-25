@@ -33,7 +33,7 @@ pub fn init(ppu: anytype) This {
     const Ppu = @typeInfo(PpuPtr).pointer.child;
 
     const Adapter = struct {
-        fn restore(ptr: *const anyopaque) PpuPtr {
+        inline fn restore(ptr: *const anyopaque) PpuPtr {
             return @ptrCast(@alignCast(ptr));
         }
 

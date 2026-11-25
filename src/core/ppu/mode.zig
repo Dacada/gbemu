@@ -16,6 +16,115 @@ const mmio_register = @import("../utils/mmio_register.zig");
 const STAT = mmio_register.STAT;
 const LCDC = mmio_register.LCDC;
 
+const TestPpu = struct {
+    const BGP = mmio_register.BGP;
+
+    pub const Mmu = struct {
+        oam_addr: u8 = 0,
+        oam_val: struct { u8, u8 } = .{ 0, 0 },
+        oam_count: usize = 0,
+
+        vram_addr: u16 = 0,
+        vram_val: u8 = 0,
+        vram_count: usize = 0,
+
+        pub fn readOam(self: *@This(), addr: u8) struct { u8, u8 } {
+            self.oam_count += 1;
+            self.oam_addr = addr;
+            return self.oam_val;
+        }
+
+        pub fn readVram(self: *@This(), addr: u16) u8 {
+            self.vram_count += 1;
+            self.vram_addr = addr;
+            return self.vram_val;
+        }
+    };
+
+    pub const VideoBackend = struct {
+        pixel: u2 = 0,
+
+        pub fn submit(self: *@This(), value: u2) void {
+            self.pixel = value;
+        }
+    };
+
+    fn MockTrackedValue(T: type) type {
+        return struct {
+            val: T,
+
+            fn init(val: T) @This() {
+                return .{
+                    .val = val,
+                };
+            }
+
+            fn set(self: *@This(), val: T) void {
+                self.val = val;
+            }
+
+            pub fn resolve(self: @This(), _: anytype) T {
+                return self.val;
+            }
+        };
+    }
+
+    mmu: *Mmu,
+    video_backend: *VideoBackend,
+
+    obj_size: MockTrackedValue(LCDC.ObjSize),
+    bg_window_enable: MockTrackedValue(bool),
+    window_enable: MockTrackedValue(bool),
+    bg_viewport: struct {
+        x: MockTrackedValue(u8),
+        y: MockTrackedValue(u8),
+    },
+    win_viewport: struct {
+        x: MockTrackedValue(u8),
+        y: MockTrackedValue(u8),
+    },
+    bg_win_palette: [4]MockTrackedValue(BGP.Color),
+    obj_palette_1: [4]MockTrackedValue(BGP.Color),
+    obj_palette_2: [4]MockTrackedValue(BGP.Color),
+
+    fn init(mmu: *Mmu, vid: *VideoBackend) @This() {
+        return .{
+            .mmu = mmu,
+            .video_backend = vid,
+
+            .obj_size = .init(.size_8x8),
+            .bg_window_enable = .init(false),
+            .window_enable = .init(false),
+            .bg_viewport = .{
+                .x = .init(0),
+                .y = .init(0),
+            },
+            .win_viewport = .{
+                .x = .init(0),
+                .y = .init(0),
+            },
+            .bg_win_palette = .{
+                .init(.white),
+                .init(.white),
+                .init(.white),
+                .init(.white),
+            },
+            .obj_palette_1 = .{
+                .init(.white),
+                .init(.white),
+                .init(.white),
+                .init(.white),
+            },
+            .obj_palette_2 = .{
+                .init(.white),
+                .init(.white),
+                .init(.white),
+                .init(.white),
+            },
+        };
+    }
+};
+
 const Mode0 = struct {
     const This = @This();
 
@@ -37,6 +146,41 @@ const Mode0 = struct {
         } else {
             data.scanline_duration += 1;
             return null;
+        }
+    }
+
+    test "counters" {
+        var data = ModeData{};
+        var mode0 = Mode0.init();
+
+        data.ly = 0;
+        data.scanline_duration = 0;
+
+        data.window_line_counter = 0xFF;
+
+        for (0..144) |j| {
+            for (0..455) |i| {
+                try std.testing.expectEqual(i, data.scanline_duration);
+                const res = mode0.tick(&data, undefined);
+                try std.testing.expectEqual(null, res);
+                try std.testing.expectEqual(i + 1, data.scanline_duration);
+                try std.testing.expectEqual(0xFF, data.window_line_counter);
+            }
+            try std.testing.expectEqual(j, data.ly);
+            if (j != 143) {
+                const res = mode0.tick(&data, undefined);
+                try std.testing.expectEqual(0, data.scanline_duration);
+                try std.testing.expect(res != null);
+                try std.testing.expectEqual(.Mode2, std.meta.activeTag(res.?));
+                try std.testing.expectEqual(0xFF, data.window_line_counter);
+            } else {
+                const res = mode0.tick(&data, undefined);
+                try std.testing.expectEqual(0, data.scanline_duration);
+                try std.testing.expectEqual(0, data.window_line_counter);
+                try std.testing.expect(res != null);
+                try std.testing.expectEqual(.Mode1, std.meta.activeTag(res.?));
+            }
+            try std.testing.expectEqual(j + 1, data.ly);
         }
     }
 };
@@ -64,6 +208,41 @@ const Mode1 = struct {
         } else {
             data.scanline_duration += 1;
             return null;
+        }
+    }
+
+    test "counters" {
+        var data = ModeData{};
+        var mode1 = Mode1.init();
+
+        data.ly = 0;
+        data.scanline_duration = 0;
+
+        data.wy_eq_ly = true;
+
+        for (0..154) |j| {
+            for (0..455) |i| {
+                try std.testing.expectEqual(i, data.scanline_duration);
+                const res = mode1.tick(&data, undefined);
+                try std.testing.expectEqual(null, res);
+                try std.testing.expectEqual(i + 1, data.scanline_duration);
+                try std.testing.expect(data.wy_eq_ly);
+            }
+            try std.testing.expectEqual(j, data.ly);
+            if (j != 153) {
+                const res = mode1.tick(&data, undefined);
+                try std.testing.expectEqual(0, data.scanline_duration);
+                try std.testing.expectEqual(null, res);
+                try std.testing.expectEqual(j + 1, data.ly);
+                try std.testing.expect(data.wy_eq_ly);
+            } else {
+                const res = mode1.tick(&data, undefined);
+                try std.testing.expectEqual(0, data.scanline_duration);
+                try std.testing.expect(!data.wy_eq_ly);
+                try std.testing.expect(res != null);
+                try std.testing.expectEqual(.Mode2, std.meta.activeTag(res.?));
+                try std.testing.expectEqual(0, data.ly);
+            }
         }
     }
 };
@@ -117,8 +296,9 @@ const Mode2 = struct {
                     data.objects_for_this_scanline[pos] = entry;
                     data.objects_fetched_this_scanline[self.objs_idx] = false;
                     self.objs_idx += 1;
-                    data.total_objects_for_this_scanline = self.objs_idx;
                 }
+
+                data.total_objects_for_this_scanline = self.objs_idx;
 
                 self.oam_addr += 4;
                 self.state = .read_next;
@@ -133,6 +313,557 @@ const Mode2 = struct {
         return null;
     }
 };
+
+const Mode2TestOam = [40][2]u8;
+
+fn emptyTestOam() Mode2TestOam {
+    return @splat(.{ 0, 0 });
+}
+
+fn runMode2Test(
+    data: *ModeData,
+    oam: *const Mode2TestOam,
+    large_objects: bool,
+) !void {
+    var mmu = TestPpu.Mmu{};
+    var vid = TestPpu.VideoBackend{};
+    var ppu = TestPpu.init(&mmu, &vid);
+    const ppu_ptr: *const TestPpu = &ppu;
+
+    ppu.obj_size.set(
+        if (large_objects) .size_8x16 else .size_8x8,
+    );
+
+    var mode2 = Mode2.init();
+
+    const initial_duration = data.scanline_duration;
+    const initial_ly = data.ly;
+    const initial_window_line_counter = data.window_line_counter;
+    const initial_wy_eq_ly = data.wy_eq_ly;
+
+    const initial_read_count = ppu.mmu.oam_count;
+
+    for (oam, 0..) |entry, i| {
+        ppu.mmu.oam_val = .{ entry[0], entry[1] };
+
+        for (0..2) |dot| {
+            const result = mode2.tick(
+                data,
+                PpuInterface.init(ppu_ptr),
+            );
+
+            const elapsed = i * 2 + dot + 1;
+
+            try std.testing.expectEqual(
+                initial_duration + @as(u16, @intCast(elapsed)),
+                data.scanline_duration,
+            );
+
+            if (elapsed == 80) {
+                try std.testing.expect(result != null);
+                try std.testing.expectEqual(
+                    .Mode3,
+                    std.meta.activeTag(result.?),
+                );
+            } else {
+                try std.testing.expect(result == null);
+            }
+        }
+
+        try std.testing.expectEqual(
+            initial_read_count + i + 1,
+            ppu.mmu.oam_count,
+        );
+
+        try std.testing.expectEqual(
+            @as(u8, @intCast(i * 4)),
+            ppu.mmu.oam_addr,
+        );
+    }
+
+    try std.testing.expectEqual(initial_ly, data.ly);
+
+    try std.testing.expectEqual(
+        initial_window_line_counter,
+        data.window_line_counter,
+    );
+
+    try std.testing.expectEqual(
+        initial_wy_eq_ly,
+        data.wy_eq_ly,
+    );
+
+    try std.testing.expect(
+        data.total_objects_for_this_scanline <= 10,
+    );
+
+    for (data.objects_fetched_this_scanline[0..data.total_objects_for_this_scanline]) |fetched| {
+        try std.testing.expect(!fetched);
+    }
+}
+
+fn expectMode2Objects(
+    data: *const ModeData,
+    expected: []const ScannedOamEntry,
+) !void {
+    try std.testing.expectEqual(
+        expected.len,
+        @as(usize, data.total_objects_for_this_scanline),
+    );
+
+    for (expected, 0..) |entry, i| {
+        try std.testing.expectEqual(
+            entry,
+            data.objects_for_this_scanline[i],
+        );
+    }
+}
+
+test "Mode2: empty OAM scan" {
+    var data = ModeData{};
+    const oam = emptyTestOam();
+
+    try runMode2Test(&data, &oam, false);
+    try expectMode2Objects(&data, &.{});
+}
+
+test "Mode2: empty OAM scan with 8x16 objects" {
+    var data = ModeData{};
+    const oam = emptyTestOam();
+
+    try runMode2Test(&data, &oam, true);
+    try expectMode2Objects(&data, &.{});
+}
+
+test "Mode2: nonzero initial scanline duration" {
+    var data = ModeData{
+        .scanline_duration = 4,
+    };
+
+    const oam = emptyTestOam();
+
+    try runMode2Test(&data, &oam, false);
+    try expectMode2Objects(&data, &.{});
+
+    try std.testing.expectEqual(
+        @as(u16, 84),
+        data.scanline_duration,
+    );
+}
+
+test "Mode2: exhaustive vertical eligibility" {
+    for ([_]bool{ false, true }) |large_objects| {
+        const height: i16 = if (large_objects) 16 else 8;
+
+        for (0..144) |ly| {
+            for (0..256) |y| {
+                var data = ModeData{
+                    .ly = @intCast(ly),
+                };
+
+                var oam = emptyTestOam();
+
+                oam[0] = .{ @intCast(y), 8 };
+
+                const top = @as(i16, @intCast(y)) - 16;
+                const bottom = top + height;
+                const line: i16 = @intCast(ly);
+
+                const eligible =
+                    line >= top and line < bottom;
+
+                errdefer std.debug.print(
+                    "\nLY={d}, Y={d}, height={d}, eligible={}\n",
+                    .{ ly, y, height, eligible },
+                );
+
+                try runMode2Test(
+                    &data,
+                    &oam,
+                    large_objects,
+                );
+
+                if (eligible) {
+                    try expectMode2Objects(&data, &.{
+                        .{
+                            .x = 8,
+                            .y = @intCast(y),
+                            .addr = 0,
+                        },
+                    });
+                } else {
+                    try expectMode2Objects(&data, &.{});
+                }
+            }
+        }
+    }
+}
+
+test "Mode2: horizontal position does not affect eligibility" {
+    for (0..256) |x| {
+        var data = ModeData{};
+        var oam = emptyTestOam();
+
+        oam[0] = .{ 16, @intCast(x) };
+
+        errdefer std.debug.print(
+            "\nX={d}\n",
+            .{x},
+        );
+
+        try runMode2Test(&data, &oam, false);
+
+        try expectMode2Objects(&data, &.{
+            .{
+                .x = @intCast(x),
+                .y = 16,
+                .addr = 0,
+            },
+        });
+    }
+}
+
+test "Mode2: every OAM entry can be selected" {
+    for (0..40) |i| {
+        var data = ModeData{
+            .ly = 40,
+        };
+
+        var oam = emptyTestOam();
+
+        const x: u8 = @intCast(i + 8);
+        const y: u8 = 56;
+
+        oam[i] = .{ y, x };
+
+        errdefer std.debug.print(
+            "\nOAM entry={d}\n",
+            .{i},
+        );
+
+        try runMode2Test(&data, &oam, false);
+
+        try expectMode2Objects(&data, &.{
+            .{
+                .x = x,
+                .y = y,
+                .addr = @intCast(i * 4),
+            },
+        });
+    }
+}
+
+test "Mode2: object capacity for every eligible count" {
+    for (0..41) |eligible_count| {
+        var data = ModeData{};
+        var oam = emptyTestOam();
+
+        for (0..eligible_count) |i| {
+            oam[i] = .{ 16, 8 };
+        }
+
+        const expected_count = @min(eligible_count, 10);
+
+        var expected: [10]ScannedOamEntry = undefined;
+
+        for (0..expected_count) |i| {
+            expected[i] = .{
+                .x = 8,
+                .y = 16,
+                .addr = @intCast(i * 4),
+            };
+        }
+
+        errdefer std.debug.print(
+            "\nEligible object count={d}\n",
+            .{eligible_count},
+        );
+
+        try runMode2Test(&data, &oam, false);
+
+        try expectMode2Objects(
+            &data,
+            expected[0..expected_count],
+        );
+    }
+}
+
+test "Mode2: capacity counts eligible objects only" {
+    var data = ModeData{};
+    var oam = emptyTestOam();
+
+    for (0..20) |i| {
+        oam[i * 2 + 1] = .{ 16, 8 };
+    }
+
+    var expected: [10]ScannedOamEntry = undefined;
+
+    for (0..10) |i| {
+        expected[i] = .{
+            .x = 8,
+            .y = 16,
+            .addr = @intCast((i * 2 + 1) * 4),
+        };
+    }
+
+    try runMode2Test(&data, &oam, false);
+    try expectMode2Objects(&data, &expected);
+}
+
+test "Mode2: selected objects are sorted by X" {
+    var data = ModeData{};
+    var oam = emptyTestOam();
+
+    oam[0] = .{ 16, 120 };
+    oam[1] = .{ 16, 8 };
+    oam[2] = .{ 16, 255 };
+    oam[3] = .{ 16, 0 };
+    oam[4] = .{ 16, 40 };
+
+    try runMode2Test(&data, &oam, false);
+
+    try expectMode2Objects(&data, &.{
+        .{ .x = 0, .y = 16, .addr = 12 },
+        .{ .x = 8, .y = 16, .addr = 4 },
+        .{ .x = 40, .y = 16, .addr = 16 },
+        .{ .x = 120, .y = 16, .addr = 0 },
+        .{ .x = 255, .y = 16, .addr = 8 },
+    });
+}
+
+test "Mode2: equal X coordinates preserve OAM order" {
+    var data = ModeData{};
+    var oam = emptyTestOam();
+
+    oam[0] = .{ 16, 40 };
+    oam[1] = .{ 15, 8 };
+    oam[2] = .{ 12, 40 };
+    oam[3] = .{ 16, 8 };
+    oam[4] = .{ 9, 40 };
+    oam[5] = .{ 13, 8 };
+
+    try runMode2Test(&data, &oam, false);
+
+    try expectMode2Objects(&data, &.{
+        .{ .x = 8, .y = 15, .addr = 4 },
+        .{ .x = 8, .y = 16, .addr = 12 },
+        .{ .x = 8, .y = 13, .addr = 20 },
+        .{ .x = 40, .y = 16, .addr = 0 },
+        .{ .x = 40, .y = 12, .addr = 8 },
+        .{ .x = 40, .y = 9, .addr = 16 },
+    });
+}
+
+test "Mode2: OAM selection priority precedes X sorting" {
+    var data = ModeData{};
+    var oam = emptyTestOam();
+
+    for (0..11) |i| {
+        oam[i] = .{
+            16,
+            @intCast(100 - i * 10),
+        };
+    }
+
+    var expected: [10]ScannedOamEntry = undefined;
+
+    for (0..10) |i| {
+        expected[i] = .{
+            .x = @intCast(10 + i * 10),
+            .y = 16,
+            .addr = @intCast((9 - i) * 4),
+        };
+    }
+
+    try runMode2Test(&data, &oam, false);
+    try expectMode2Objects(&data, &expected);
+}
+
+test "Mode2: horizontally invisible objects consume capacity" {
+    var data = ModeData{};
+    var oam = emptyTestOam();
+
+    for (0..10) |i| {
+        oam[i] = .{
+            16,
+            if (i % 2 == 0) 0 else 255,
+        };
+    }
+
+    // Visible, but too late in OAM order.
+    oam[10] = .{ 16, 8 };
+
+    var expected: [10]ScannedOamEntry = undefined;
+
+    for (0..5) |i| {
+        expected[i] = .{
+            .x = 0,
+            .y = 16,
+            .addr = @intCast(i * 8),
+        };
+
+        expected[i + 5] = .{
+            .x = 255,
+            .y = 16,
+            .addr = @intCast(i * 8 + 4),
+        };
+    }
+
+    try runMode2Test(&data, &oam, false);
+    try expectMode2Objects(&data, &expected);
+}
+
+test "Mode2: previous scanline objects are discarded" {
+    var data = ModeData{};
+    var oam = emptyTestOam();
+
+    for (0..10) |i| {
+        oam[i] = .{ 16, 8 };
+    }
+
+    try runMode2Test(&data, &oam, false);
+
+    try std.testing.expectEqual(
+        @as(u8, 10),
+        data.total_objects_for_this_scanline,
+    );
+
+    data.ly = 1;
+    data.scanline_duration = 0;
+    data.objects_fetched_this_scanline = @splat(true);
+
+    // No objects intersect the next scanline.
+    oam = emptyTestOam();
+
+    try runMode2Test(&data, &oam, false);
+    try expectMode2Objects(&data, &.{});
+}
+
+test "Mode2: previous scanline objects are replaced" {
+    var data = ModeData{};
+    var oam = emptyTestOam();
+
+    for (0..10) |i| {
+        oam[i] = .{ 16, 8 };
+    }
+
+    try runMode2Test(&data, &oam, false);
+
+    try std.testing.expectEqual(
+        @as(u8, 10),
+        data.total_objects_for_this_scanline,
+    );
+
+    data.ly = 1;
+    data.scanline_duration = 0;
+    data.objects_fetched_this_scanline = @splat(true);
+
+    oam = emptyTestOam();
+    oam[39] = .{ 17, 120 };
+
+    try runMode2Test(&data, &oam, false);
+
+    try expectMode2Objects(&data, &.{
+        .{ .x = 120, .y = 17, .addr = 156 },
+    });
+}
+
+test "Mode2: unrelated ModeData fields are preserved" {
+    var data = ModeData{
+        .ly = 80,
+        .window_line_counter = 37,
+        .scanline_duration = 4,
+        .wy_eq_ly = true,
+    };
+
+    var oam = emptyTestOam();
+
+    oam[0] = .{ 96, 8 };
+
+    try runMode2Test(&data, &oam, false);
+
+    try expectMode2Objects(&data, &.{
+        .{ .x = 8, .y = 96, .addr = 0 },
+    });
+}
+
+test "Mode2: DMA blocks OAM throughout the scan" {
+    const oam: Mode2TestOam = @splat(.{ 0xFF, 0xFF });
+
+    for ([_]bool{ false, true }) |large_objects| {
+        for (0..144) |ly| {
+            var data = ModeData{
+                .ly = @intCast(ly),
+            };
+
+            try runMode2Test(
+                &data,
+                &oam,
+                large_objects,
+            );
+
+            try expectMode2Objects(&data, &.{});
+        }
+    }
+}
+
+test "Mode2: DMA does not discard previously selected objects" {
+    var data = ModeData{};
+    var oam: Mode2TestOam = @splat(.{ 0xFF, 0xFF });
+
+    oam[0] = .{ 16, 80 };
+    oam[1] = .{ 16, 40 };
+    oam[2] = .{ 16, 120 };
+
+    try runMode2Test(&data, &oam, false);
+
+    try expectMode2Objects(&data, &.{
+        .{ .x = 40, .y = 16, .addr = 4 },
+        .{ .x = 80, .y = 16, .addr = 0 },
+        .{ .x = 120, .y = 16, .addr = 8 },
+    });
+}
+
+test "Mode2: object selection resumes after DMA" {
+    var data = ModeData{};
+    var oam = emptyTestOam();
+
+    for (0..30) |i| {
+        oam[i] = .{ 0xFF, 0xFF };
+    }
+
+    oam[30] = .{ 16, 80 };
+    oam[35] = .{ 16, 40 };
+    oam[39] = .{ 16, 8 };
+
+    try runMode2Test(&data, &oam, false);
+
+    try expectMode2Objects(&data, &.{
+        .{ .x = 8, .y = 16, .addr = 156 },
+        .{ .x = 40, .y = 16, .addr = 140 },
+        .{ .x = 80, .y = 16, .addr = 120 },
+    });
+}
+
+test "Mode2: DMA after reaching object capacity" {
+    var data = ModeData{};
+    var oam: Mode2TestOam = @splat(.{ 0xFF, 0xFF });
+
+    var expected: [10]ScannedOamEntry = undefined;
+
+    for (0..10) |i| {
+        oam[i] = .{ 16, 8 };
+
+        expected[i] = .{
+            .x = 8,
+            .y = 16,
+            .addr = @intCast(i * 4),
+        };
+    }
+
+    try runMode2Test(&data, &oam, false);
+    try expectMode2Objects(&data, &expected);
+}
 
 fn Mode3Generic(c_Fetcher: fn (FetcherType) type, c_Fifo: type) type {
     return struct {
@@ -299,10 +1030,14 @@ const ModeUnion = union(STAT.PPUMode) {
 };
 
 pub fn Mode(Ppu: type) type {
+    return InnerMode(Ppu, ModeUnion);
+}
+
+fn InnerMode(Ppu: type, ModeUnion_c: type) type {
     return struct {
         const This = @This();
 
-        inner: ModeUnion,
+        inner: ModeUnion_c,
         data: ModeData,
 
         pub fn init() This {
@@ -313,12 +1048,14 @@ pub fn Mode(Ppu: type) type {
         }
 
         pub fn tick(self: *This, ppu: *const Ppu) void {
-            if (self.data.ly == ppu.win_viewport.y.resolve(null)) {
+            const ppu_interface = PpuInterface.init(ppu);
+
+            if (self.data.ly == ppu_interface.win_viewport.y) {
                 self.data.wy_eq_ly = true;
             }
 
             const next = switch (self.inner) {
-                inline else => |*mode| mode.tick(&self.data, PpuInterface.init(ppu)),
+                inline else => |*mode| mode.tick(&self.data, ppu_interface),
             };
 
             if (next) |new_mode| {
@@ -334,4 +1071,68 @@ pub fn Mode(Ppu: type) type {
             return std.meta.activeTag(self.inner);
         }
     };
+}
+
+test "Mode orchestrator setup + latches ly coincidence" {
+    const TestModeUnion = union(STAT.PPUMode) {
+        const TestModeUnion = @This();
+
+        Mode0: struct {
+            fn init() @This() {
+                return .{};
+            }
+            fn tick(_: @This(), _: anytype, _: anytype) ?TestModeUnion {
+                return null;
+            }
+        },
+        Mode1: struct {
+            fn init() @This() {
+                return .{};
+            }
+            fn tick(_: @This(), _: anytype, _: anytype) ?TestModeUnion {
+                return null;
+            }
+        },
+        Mode2: struct {
+            fn init() @This() {
+                return .{};
+            }
+            fn tick(_: @This(), _: anytype, _: anytype) ?TestModeUnion {
+                return null;
+            }
+        },
+        Mode3: struct {
+            fn init() @This() {
+                return .{};
+            }
+            fn tick(_: @This(), _: anytype, _: anytype) ?TestModeUnion {
+                return null;
+            }
+        },
+    };
+
+    const TestMode = InnerMode(TestPpu, TestModeUnion);
+
+    var mmu = TestPpu.Mmu{};
+    var vid = TestPpu.VideoBackend{};
+    var ppu = TestPpu.init(&mmu, &vid);
+    var mode = TestMode.init();
+
+    ppu.win_viewport.y.set(22);
+
+    mode.data.ly = 20;
+    mode.tick(&ppu);
+    try std.testing.expectEqual(mode.data.wy_eq_ly, false);
+
+    mode.data.ly = 22;
+    mode.tick(&ppu);
+    try std.testing.expectEqual(mode.data.wy_eq_ly, true);
+
+    mode.data.ly = 20;
+    mode.tick(&ppu);
+    try std.testing.expectEqual(mode.data.wy_eq_ly, true);
+
+    mode.data.ly = 22;
+    mode.tick(&ppu);
+    try std.testing.expectEqual(mode.data.wy_eq_ly, true);
 }
