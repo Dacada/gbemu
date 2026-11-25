@@ -1,4 +1,4 @@
-const Pixel = @import("structs.zig").Pixel;
+const Pixel = @import("types.zig").Pixel;
 
 const This = @This();
 

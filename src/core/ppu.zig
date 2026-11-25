@@ -26,9 +26,13 @@ pub fn Ppu(VideoBackend: type, Interrupt: type, Mmu: type, warn: bool) type {
     return PpuInner(VideoBackend, Interrupt, Mmu, warn, PpuMode);
 }
 
-fn PpuInner(VideoBackend: type, Interrupt: type, Mmu: type, warn: bool, c_PpuMode: fn (type) type) type {
+fn PpuInner(c_VideoBackend: type, Interrupt: type, c_Mmu: type, warn: bool, c_PpuMode: fn (type) type) type {
     return struct {
         const This = @This();
+
+        pub const Mmu = c_Mmu;
+        pub const VideoBackend = c_VideoBackend;
+
         const Mode = c_PpuMode(This);
 
         enabled: TrackedValue(bool),
@@ -48,13 +52,17 @@ fn PpuInner(VideoBackend: type, Interrupt: type, Mmu: type, warn: bool, c_PpuMod
             mode2: TrackedValue(bool),
             lyc: TrackedValue(bool),
 
-            fn as_values(self: @This(), flag: ?*MemoryFlag) IntSelect {
+            fn as_values(self: @This()) IntSelect {
                 return .{
-                    .mode0 = self.mode0.resolve(flag),
-                    .mode1 = self.mode1.resolve(flag),
-                    .mode2 = self.mode2.resolve(flag),
-                    .lyc = self.lyc.resolve(flag),
+                    .mode0 = self.mode0.resolve(null),
+                    .mode1 = self.mode1.resolve(null),
+                    .mode2 = self.mode2.resolve(null),
+                    .lyc = self.lyc.resolve(null),
                 };
+            }
+
+            fn all_set(self: @This()) bool {
+                return self.mode0.value != null and self.mode1.value != null and self.mode2.value != null and self.lyc.value != null;
             }
         },
 
@@ -159,7 +167,7 @@ fn PpuInner(VideoBackend: type, Interrupt: type, Mmu: type, warn: bool, c_PpuMod
             self.mode.tick(self);
 
             if (prev_ly != self.mode.data.ly or prev_mode != self.mode.tag()) {
-                self.checkTriggerInterrupt(self.int_select.as_values(null), prev_mode, prev_ly, self.lyc.resolve(null), null);
+                self.checkTriggerInterrupt(self.int_select.as_values(), prev_mode, prev_ly, self.lyc.resolve(null), null);
             }
         }
 
@@ -284,7 +292,7 @@ fn PpuInner(VideoBackend: type, Interrupt: type, Mmu: type, warn: bool, c_PpuMod
             var val = in_val;
 
             if (addr == 0x00 and val & 0x80 == 0) {
-                if (self.enabled.resolve(&flag) and self.mode.tag() != .Mode1) {
+                if (self.enabled.value != null and self.enabled.value.? and self.mode.tag() != .Mode1) {
                     if (warn) {
                         logger.warn("ppu turned off outside of mode 1 (vblank) will damage the hardware", .{});
                     }
@@ -298,14 +306,14 @@ fn PpuInner(VideoBackend: type, Interrupt: type, Mmu: type, warn: bool, c_PpuMod
                 // A hardware quirk in the monochrome Game Boy makes the LCD interrupt sometimes trigger when writing to
                 // STAT (including writing $00) during OAM scan, HBlank, VBlank, or LY=LYC. It behaves as if $FF were
                 // written for one M-cycle, and then the written value were written the next M-cycle.
-                if (self.must_write_to_stat_next_mcycle == null and (self.mode.tag() != .Mode3 or self.mode.data.ly == self.lyc.resolve(&flag))) {
+                if (self.must_write_to_stat_next_mcycle == null and (self.mode.tag() != .Mode3 or (self.lyc.value != null and self.mode.data.ly == self.lyc.resolve(&flag)))) {
                     self.must_write_to_stat_next_mcycle = val;
                     val = 0xFF;
                 }
             }
 
-            const prev_int_select = self.int_select.as_values(&flag);
-            const prev_lyc = self.lyc.resolve(&flag);
+            const prev_int_select = self.int_select;
+            const prev_lyc = self.lyc;
 
             if (addr == 0x04) {
                 flag.illegal = true;
@@ -313,8 +321,10 @@ fn PpuInner(VideoBackend: type, Interrupt: type, Mmu: type, warn: bool, c_PpuMod
                 self.inner_write(addr, val, true);
             }
 
-            if (addr == 0x01 or addr == 0x05) {
-                self.checkTriggerInterrupt(prev_int_select, self.mode.tag(), self.mode.data.ly, prev_lyc, &flag);
+            if (prev_int_select.all_set() and prev_lyc.value != null) {
+                if (addr == 0x01 or addr == 0x05) {
+                    self.checkTriggerInterrupt(prev_int_select.as_values(), self.mode.tag(), self.mode.data.ly, prev_lyc.value.?, &flag);
+                }
             }
 
             return flag;
@@ -333,7 +343,7 @@ fn PpuInner(VideoBackend: type, Interrupt: type, Mmu: type, warn: bool, c_PpuMod
             }
 
             const before = This.getInterruptState(prev_int_select, prev_mode, prev_ly == prev_lyc);
-            const after = This.getInterruptState(self.int_select.as_values(flag), self.mode.tag(), self.mode.data.ly == self.lyc.resolve(flag));
+            const after = This.getInterruptState(self.int_select.as_values(), self.mode.tag(), self.mode.data.ly == self.lyc.resolve(flag));
 
             if (!before and after) {
                 self.interrupt.request(InterruptKind.ppu);
@@ -352,22 +362,435 @@ fn PpuInner(VideoBackend: type, Interrupt: type, Mmu: type, warn: bool, c_PpuMod
             self.enabled.set(false, true);
             self.mode.reset();
         }
+
+        fn should_panic(self: *This) void {
+            self.enabled.should_panic = true;
+
+            self.bg_tile_map_area.should_panic = true;
+            self.window_tile_map_area.should_panic = true;
+            self.bg_window_tile_data_area.should_panic = true;
+            self.obj_size.should_panic = true;
+
+            self.window_enable.should_panic = true;
+            self.obj_enable.should_panic = true;
+            self.bg_window_enable.should_panic = true;
+
+            self.int_select.mode0.should_panic = true;
+            self.int_select.mode1.should_panic = true;
+            self.int_select.mode2.should_panic = true;
+            self.int_select.lyc.should_panic = true;
+
+            self.bg_viewport.x.should_panic = true;
+            self.bg_viewport.y.should_panic = true;
+            self.win_viewport.x.should_panic = true;
+            self.win_viewport.y.should_panic = true;
+
+            self.lyc.should_panic = true;
+
+            for (&self.bg_win_palette) |*v| {
+                v.should_panic = true;
+            }
+            for (&self.obj_palette_1) |*v| {
+                v.should_panic = true;
+            }
+            for (&self.obj_palette_2) |*v| {
+                v.should_panic = true;
+            }
+        }
     };
 }
 
-// fn TestPpuMode(c_Ppu: type) type {
-//     return struct {};
-// }
+fn TestPpuMode(comptime c_Ppu: type) type {
+    return struct {
+        const This = @This();
 
-// const TestContainer = @import("../dependency_container.zig").Container(.{
-//     .video_backend = .nil,
-//     .interrupt = .mock,
-//     .ppu_mmu = .mock,
-// });
+        data: struct {
+            ly: u8 = 0,
+        } = .{},
 
-// const TestPpu = PpuInner(TestContainer.VideoBackend, TestContainer.Interrupt, TestContainer.PpuMmu, false, TestPpuMode);
+        mode: STAT.PPUMode = .Mode0,
 
-// test "something" {
-//     var container = TestContainer.init();
-//     var ppu = TestPpu.init(container.get_video_backend(), container.get_interrupt(), container.get_ppu_mmu());
-// }
+        next_ly: ?u8 = null,
+        next_mode: ?STAT.PPUMode = null,
+
+        tick_count: usize = 0,
+        reset_count: usize = 0,
+
+        fn init() This {
+            return .{};
+        }
+
+        fn tag(self: *const This) STAT.PPUMode {
+            return self.mode;
+        }
+
+        fn tick(self: *This, _: *const c_Ppu) void {
+            self.tick_count += 1;
+
+            if (self.next_ly) |ly| {
+                self.data.ly = ly;
+                self.next_ly = null;
+            }
+
+            if (self.next_mode) |mode| {
+                self.mode = mode;
+                self.next_mode = null;
+            }
+        }
+
+        fn reset(self: *This) void {
+            self.reset_count += 1;
+            self.data.ly = 0;
+            self.mode = .Mode0;
+            self.next_ly = null;
+            self.next_mode = null;
+        }
+    };
+}
+
+const TestContainer = @import("../dependency_container.zig").Container(.{
+    .video_backend = .nil,
+    .interrupt = .mock,
+    .ppu_mmu = .mock,
+});
+
+const TestPpu = PpuInner(
+    TestContainer.VideoBackend,
+    TestContainer.Interrupt,
+    TestContainer.PpuMmu,
+    false,
+    TestPpuMode,
+);
+
+const LCDC_ADDR: u16 = 0x00;
+const STAT_ADDR: u16 = 0x01;
+const SCY_ADDR: u16 = 0x02;
+const SCX_ADDR: u16 = 0x03;
+const LY_ADDR: u16 = 0x04;
+const LYC_ADDR: u16 = 0x05;
+const BGP_ADDR: u16 = 0x07;
+const OBP0_ADDR: u16 = 0x08;
+const OBP1_ADDR: u16 = 0x09;
+const WY_ADDR: u16 = 0x0A;
+const WX_ADDR: u16 = 0x0B;
+
+fn newPpu(container: *TestContainer) TestPpu {
+    var ppu = TestPpu.init(
+        container.get_video_backend(),
+        container.get_interrupt(),
+        container.get_ppu_mmu(),
+    );
+    ppu.should_panic();
+    return ppu;
+}
+
+fn value(ppu: *TestPpu, addr: u16) u8 {
+    return ppu.read(addr)[1];
+}
+
+fn writeReg(ppu: *TestPpu, addr: u16, val: u8) void {
+    _ = ppu.write(addr, val);
+}
+
+fn enableLcd(ppu: *TestPpu) void {
+    writeReg(ppu, LCDC_ADDR, 0x80);
+}
+
+fn clearInterrupt(container: *TestContainer) void {
+    container.get_interrupt().requested = null;
+}
+
+fn expectPpuInterrupt(container: *TestContainer) !void {
+    try std.testing.expectEqual(
+        @as(?InterruptKind, .ppu),
+        container.get_interrupt().requested,
+    );
+}
+
+fn expectNoInterrupt(container: *TestContainer) !void {
+    try std.testing.expectEqual(
+        null,
+        container.get_interrupt().requested,
+    );
+}
+
+test "PPU tick does not advance while LCD is disabled" {
+    var container = TestContainer.init();
+    var ppu = newPpu(&container);
+
+    writeReg(&ppu, LCDC_ADDR, 0x00);
+
+    const before = ppu.mode.tick_count;
+    clearInterrupt(&container);
+
+    for (0..4) |cycle| {
+        ppu.tick(@intCast(cycle));
+    }
+
+    try std.testing.expectEqual(before, ppu.mode.tick_count);
+    try expectNoInterrupt(&container);
+}
+
+test "PPU tick advances the state machine when enabled" {
+    var container = TestContainer.init();
+    var ppu = newPpu(&container);
+
+    enableLcd(&ppu);
+
+    const before = ppu.mode.tick_count;
+
+    ppu.tick(0);
+    ppu.tick(1);
+    ppu.tick(2);
+    ppu.tick(3);
+
+    try std.testing.expectEqual(before + 4, ppu.mode.tick_count);
+}
+
+test "PPU mode transitions request enabled STAT interrupts" {
+    const cases = .{
+        .{ .mode = STAT.PPUMode.Mode0, .enable = @as(u8, 0x08), .interrupt = true },
+        .{ .mode = STAT.PPUMode.Mode1, .enable = @as(u8, 0x10), .interrupt = true },
+        .{ .mode = STAT.PPUMode.Mode2, .enable = @as(u8, 0x20), .interrupt = true },
+        .{ .mode = STAT.PPUMode.Mode3, .enable = @as(u8, 0x38), .interrupt = false },
+    };
+
+    inline for (cases) |case| {
+        var container = TestContainer.init();
+        var ppu = newPpu(&container);
+
+        enableLcd(&ppu);
+
+        writeReg(&ppu, LYC_ADDR, 0xFF);
+        ppu.mode.mode = .Mode3;
+        writeReg(&ppu, STAT_ADDR, case.enable);
+        ppu.mode.next_mode = case.mode;
+
+        clearInterrupt(&container);
+        ppu.tick(1);
+
+        if (case.interrupt) {
+            try expectPpuInterrupt(&container);
+        } else {
+            try expectNoInterrupt(&container);
+        }
+    }
+}
+
+test "PPU LY coincidence requests STAT interrupt when enabled" {
+    for ([_]bool{ false, true }) |enabled| {
+        var container = TestContainer.init();
+        var ppu = newPpu(&container);
+
+        enableLcd(&ppu);
+        ppu.mode.mode = .Mode3;
+        ppu.mode.data.ly = 10;
+
+        writeReg(&ppu, LYC_ADDR, 11);
+        writeReg(&ppu, STAT_ADDR, if (enabled) 0x40 else 0x00);
+
+        ppu.mode.next_ly = 11;
+
+        clearInterrupt(&container);
+        ppu.tick(1);
+
+        if (enabled) {
+            try expectPpuInterrupt(&container);
+        } else {
+            try expectNoInterrupt(&container);
+        }
+
+        clearInterrupt(&container);
+        ppu.tick(2);
+
+        try expectNoInterrupt(&container);
+    }
+}
+
+test "PPU ordinary registers round trip" {
+    var container = TestContainer.init();
+    var ppu = newPpu(&container);
+
+    const cases = .{
+        .{ SCY_ADDR, @as(u8, 0x12) },
+        .{ SCX_ADDR, @as(u8, 0x34) },
+        .{ BGP_ADDR, @as(u8, 0xE4) },
+        .{ OBP0_ADDR, @as(u8, 0x93) },
+        .{ OBP1_ADDR, @as(u8, 0x6C) },
+        .{ WY_ADDR, @as(u8, 0x56) },
+        .{ WX_ADDR, @as(u8, 0x78) },
+        .{ LYC_ADDR, @as(u8, 0x9A) },
+    };
+
+    inline for (cases) |case| {
+        const flag = ppu.write(case[0], case[1]);
+
+        try std.testing.expect(!flag.illegal);
+        try std.testing.expectEqual(case[1], value(&ppu, case[0]));
+    }
+}
+
+test "PPU LY and STAT reflect mocked state" {
+    var container = TestContainer.init();
+    var ppu = newPpu(&container);
+
+    enableLcd(&ppu);
+
+    ppu.mode.data.ly = 42;
+    ppu.mode.mode = .Mode2;
+
+    writeReg(&ppu, STAT_ADDR, 0x00);
+    writeReg(&ppu, LYC_ADDR, 42);
+
+    try std.testing.expectEqual(@as(u8, 42), value(&ppu, LY_ADDR));
+    try std.testing.expectEqual(@as(u8, 2), value(&ppu, STAT_ADDR) & 0x03);
+    try std.testing.expect(value(&ppu, STAT_ADDR) & 0x04 != 0);
+
+    writeReg(&ppu, LYC_ADDR, 43);
+
+    try std.testing.expectEqual(@as(u8, 0), value(&ppu, STAT_ADDR) & 0x04);
+}
+
+test "PPU STAT read-only bits cannot be overwritten" {
+    var container = TestContainer.init();
+    var ppu = newPpu(&container);
+
+    enableLcd(&ppu);
+
+    ppu.mode.mode = .Mode2;
+    ppu.mode.data.ly = 7;
+    writeReg(&ppu, LYC_ADDR, 8);
+
+    writeReg(&ppu, STAT_ADDR, 0xFF);
+
+    const stat = value(&ppu, STAT_ADDR);
+
+    try std.testing.expectEqual(@as(u8, 2), stat & 0x03);
+    try std.testing.expectEqual(@as(u8, 0), stat & 0x04);
+    try std.testing.expectEqual(@as(u8, 0x78), stat & 0x78);
+}
+
+test "PPU LCD power off resets state machine" {
+    var container = TestContainer.init();
+    var ppu = newPpu(&container);
+
+    enableLcd(&ppu);
+
+    ppu.mode.mode = .Mode1;
+    ppu.mode.data.ly = 150;
+
+    const before = ppu.mode.reset_count;
+
+    writeReg(&ppu, LCDC_ADDR, 0x00);
+
+    try std.testing.expectEqual(before + 1, ppu.mode.reset_count);
+    try std.testing.expectEqual(@as(u8, 0), ppu.mode.data.ly);
+    try std.testing.expectEqual(STAT.PPUMode.Mode0, ppu.mode.tag());
+
+    const ticks = ppu.mode.tick_count;
+    ppu.tick(1);
+    try std.testing.expectEqual(ticks, ppu.mode.tick_count);
+
+    enableLcd(&ppu);
+    ppu.tick(1);
+
+    try std.testing.expectEqual(ticks + 1, ppu.mode.tick_count);
+}
+
+test "PPU LCD shutdown legality depends on mode" {
+    inline for (.{
+        .{ .mode = STAT.PPUMode.Mode0, .illegal = true },
+        .{ .mode = STAT.PPUMode.Mode1, .illegal = false },
+        .{ .mode = STAT.PPUMode.Mode2, .illegal = true },
+        .{ .mode = STAT.PPUMode.Mode3, .illegal = true },
+    }) |case| {
+        var container = TestContainer.init();
+        var ppu = newPpu(&container);
+
+        enableLcd(&ppu);
+        ppu.mode.mode = case.mode;
+
+        const flag = ppu.write(LCDC_ADDR, 0x00);
+
+        try std.testing.expectEqual(case.illegal, flag.illegal);
+        try std.testing.expectEqual(@as(u8, 0), value(&ppu, LCDC_ADDR) & 0x80);
+    }
+}
+
+test "PPU LYC_ADDR write can activate coincidence interrupt" {
+    var container = TestContainer.init();
+    var ppu = newPpu(&container);
+
+    enableLcd(&ppu);
+    ppu.mode.mode = .Mode3;
+    ppu.mode.data.ly = 20;
+
+    writeReg(&ppu, LYC_ADDR, 21);
+    writeReg(&ppu, STAT_ADDR, 0x40);
+
+    clearInterrupt(&container);
+    writeReg(&ppu, LYC_ADDR, 20);
+
+    try expectPpuInterrupt(&container);
+}
+
+test "PPU DMG STAT write bug requests interrupt" {
+    var container = TestContainer.init();
+    var ppu = newPpu(&container);
+
+    enableLcd(&ppu);
+
+    ppu.mode.mode = .Mode3;
+    ppu.mode.data.ly = 20;
+    writeReg(&ppu, LYC_ADDR, 21);
+
+    // Initialize STAT without triggering an interrupt.
+    writeReg(&ppu, STAT_ADDR, 0x00);
+
+    // Enter Mode 0, where the STAT write bug can trigger.
+    ppu.mode.mode = .Mode0;
+    clearInterrupt(&container);
+
+    writeReg(&ppu, STAT_ADDR, 0x00);
+
+    try expectPpuInterrupt(&container);
+}
+
+test "PPU deferred STAT effect waits for cycle zero" {
+    var container = TestContainer.init();
+    var ppu = newPpu(&container);
+
+    enableLcd(&ppu);
+
+    ppu.mode.mode = .Mode3;
+    ppu.mode.data.ly = 20;
+    writeReg(&ppu, LYC_ADDR, 21);
+
+    // Initialize STAT without triggering the bug.
+    writeReg(&ppu, STAT_ADDR, 0x00);
+    try std.testing.expectEqual(@as(u8, 0x00), ppu.peek(STAT_ADDR) & 0x78);
+
+    // Trigger the bug in Mode 0.
+    ppu.mode.mode = .Mode0;
+    clearInterrupt(&container);
+
+    writeReg(&ppu, STAT_ADDR, 0x20);
+
+    try expectPpuInterrupt(&container);
+
+    // The bug temporarily sets all interrupt-selection bits.
+    try std.testing.expectEqual(@as(u8, 0x78), ppu.peek(STAT_ADDR) & 0x78);
+
+    // Cycles 1, 2, and 3 must preserve the temporary value.
+    for ([_]u2{ 1, 2, 3 }) |cycle| {
+        ppu.tick(cycle);
+        try std.testing.expectEqual(
+            @as(u8, 0x78),
+            ppu.peek(STAT_ADDR) & 0x78,
+        );
+    }
+
+    // Cycle 0 commits the originally requested value.
+    ppu.tick(0);
+    try std.testing.expectEqual(@as(u8, 0x20), ppu.peek(STAT_ADDR) & 0x78);
+}

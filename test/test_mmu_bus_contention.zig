@@ -103,7 +103,7 @@ test "ppu mmu - corrupts oam vram read" {
     try initMockMemory(internal_memory);
 
     oam_dma_mmu.transferStart(0x85);
-    _ = ppu_mmu.read_vram(0x1234);
+    _ = ppu_mmu.readVram(0x1234);
 
     try std.testing.expectEqual(0x9234, oam_dma_mmu.bus_state.?.ppu_read_addr);
 }
@@ -127,7 +127,7 @@ test "ppu mmu - read oam - dma in mode2" {
         TestContainer.InternalMemory.Oam.poke(internal_memory, addr, write_val_1);
         TestContainer.InternalMemory.Oam.poke(internal_memory, addr + 1, write_val_2);
 
-        const read_val_1, const read_val_2 = ppu_mmu.read_oam(addr);
+        const read_val_1, const read_val_2 = ppu_mmu.readOam(addr);
 
         try std.testing.expectEqual(0xFF, read_val_1);
         try std.testing.expectEqual(0xFF, read_val_2);
@@ -160,7 +160,7 @@ test "ppu mmu - read oam - dma in mode3" {
         TestContainer.InternalMemory.Oam.poke(internal_memory, addr, write_val_1);
         TestContainer.InternalMemory.Oam.poke(internal_memory, addr + 1, write_val_2);
 
-        const read_val_1, const read_val_2 = ppu_mmu.read_oam(addr);
+        const read_val_1, const read_val_2 = ppu_mmu.readOam(addr);
 
         try std.testing.expectEqual(oam_byte, read_val_1);
         try std.testing.expectEqual(oam_byte, read_val_2);

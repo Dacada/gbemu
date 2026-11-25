@@ -349,7 +349,7 @@ pub fn PpuMmu(OamDmaMmu_c: type, InternalMemory_c: type, warn: bool) type {
             self.ppu_in_mode_3 = mode == .Mode3;
         }
 
-        pub fn read_oam(self: *This, addr: u8) struct { u8, u8 } {
+        pub fn readOam(self: *This, addr: u8) struct { u8, u8 } {
             if (self.oam_dma_mmu.bus_state) |state| {
                 if (self.ppu_in_mode_2) {
                     if (warn) {
@@ -394,7 +394,7 @@ pub fn PpuMmu(OamDmaMmu_c: type, InternalMemory_c: type, warn: bool) type {
             return .{ val1, val2 };
         }
 
-        pub fn read_vram(self: *This, addr: u16) u8 {
+        pub fn readVram(self: *This, addr: u16) u8 {
             var has_bus_contention: bool = false;
             if (self.oam_dma_mmu.bus_state) |*state| {
                 if (state.hiaddr >= 0x80 and state.hiaddr <= 0x9F) {
@@ -804,7 +804,7 @@ test "ppu mmu - read vram/oam" {
         const write_val = random.int(u8);
         TestContainer.InternalMemory.Vram.poke(internal_memory, addr, write_val);
 
-        const read_val = ppu_mmu.read_vram(addr);
+        const read_val = ppu_mmu.readVram(addr);
 
         try std.testing.expectEqual(write_val, read_val);
         try std.testing.expectEqual(MemoryFlag{ .uninitialized = true }, ppu_mmu.flags);
@@ -817,7 +817,7 @@ test "ppu mmu - read vram/oam" {
         TestContainer.InternalMemory.Oam.poke(internal_memory, addr, write_val_1);
         TestContainer.InternalMemory.Oam.poke(internal_memory, addr + 1, write_val_2);
 
-        const read_val_1, const read_val_2 = ppu_mmu.read_oam(addr);
+        const read_val_1, const read_val_2 = ppu_mmu.readOam(addr);
 
         try std.testing.expectEqual(write_val_1, read_val_1);
         try std.testing.expectEqual(write_val_2, read_val_2);

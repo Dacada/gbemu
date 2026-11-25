@@ -27,3 +27,5 @@ pub const ObjectAttrs = packed struct(u8) {
     yflip: Flipped,
     priority: Priority,
 };
+
+pub const FetcherType = enum { win_bg, obj };

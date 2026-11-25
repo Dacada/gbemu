@@ -1,13 +1,16 @@
 const Fifo = @import("Fifo.zig");
 
-const structs = @import("structs.zig");
-const Pixel = structs.Pixel;
-const ObjectAttrs = structs.ObjectAttrs;
+const types = @import("types.zig");
+const Pixel = types.Pixel;
+const ObjectAttrs = types.ObjectAttrs;
+const FetcherType = types.FetcherType;
 
 const ModeData = @import("ModeData.zig");
+const PpuInterface = @import("PpuInterface.zig");
+
 const LCDC = @import("../utils/mmio_register.zig").LCDC;
 
-pub fn Fetcher(Ppu: type, which: enum { win_bg, obj }) type {
+pub fn Fetcher(which: FetcherType) type {
     return struct {
         const This = @This();
 
@@ -73,7 +76,7 @@ pub fn Fetcher(Ppu: type, which: enum { win_bg, obj }) type {
             fifo.reset();
         }
 
-        pub fn tick(self: *This, ppu: *const Ppu, fifo: *Fifo) void {
+        pub fn tick(self: *This, ppu: PpuInterface, fifo: *Fifo) void {
             self.fifo = fifo;
 
             inline for (@typeInfo(State).@"enum".field_names) |state| {
@@ -107,7 +110,7 @@ pub fn Fetcher(Ppu: type, which: enum { win_bg, obj }) type {
             }
         }
 
-        fn tick_background_fetch_tile_1(self: *This, ppu: *const Ppu) State {
+        fn tick_background_fetch_tile_1(self: *This, ppu: PpuInterface) State {
             const base_addr: u16 = ppu.bg_tile_map_area.resolve(null).baseAddr();
             const x_offset = self.xpos +% @as(u5, @intCast(ppu.bg_viewport.x.resolve(null) / 8));
             const y_offset = 32 * (ppu.ly +% @as(u5, @intCast(ppu.bg_viewport.y.resolve(null) / 8)));
@@ -115,7 +118,7 @@ pub fn Fetcher(Ppu: type, which: enum { win_bg, obj }) type {
             return .fetch_tile_2;
         }
 
-        fn tick_window_fetch_tile_1(self: *This, ppu: *const Ppu) State {
+        fn tick_window_fetch_tile_1(self: *This, ppu: PpuInterface) State {
             const base_addr: u16 = ppu.window_tile_map_area.resolve(null).baseAddr();
             const x_offset = self.xpos;
             const y_offset = 32 * ((ppu.window_line_counter / 8) & 0x1F);
@@ -128,18 +131,18 @@ pub fn Fetcher(Ppu: type, which: enum { win_bg, obj }) type {
             return .fetch_tile_2;
         }
 
-        fn tick_objects_fetch_tile_2(self: *This, ppu: *const Ppu) State {
+        fn tick_objects_fetch_tile_2(self: *This, ppu: PpuInterface) State {
             self.tilenum, const attrs = ppu.mmu.read_oam(self.addr);
             self.attrs = @bitCast(attrs);
             return .fetch_data_low_1;
         }
 
-        fn tick_fetch_tile_2(self: *This, ppu: *const Ppu) State {
+        fn tick_fetch_tile_2(self: *This, ppu: PpuInterface) State {
             self.tilenum = ppu.mmu.read_vram(ppu, self.addr);
             return .fetch_data_low_1;
         }
 
-        fn tick_objects_fetch_data_low_1(self: *This, ppu: *const Ppu) State {
+        fn tick_objects_fetch_data_low_1(self: *This, ppu: PpuInterface) State {
             const height_enum = ppu.obj_size.resolve(null);
             const height = height_enum.height();
 
@@ -159,7 +162,7 @@ pub fn Fetcher(Ppu: type, which: enum { win_bg, obj }) type {
             return .fetch_data_low_2;
         }
 
-        fn tick_fetch_data_low_1(self: *This, ppu: *const Ppu) State {
+        fn tick_fetch_data_low_1(self: *This, ppu: PpuInterface) State {
             const tile_offset_method: LCDC.TileDataMethod = ppu.bg_window_tile_data_area.resolve(null);
 
             const tile_offset: u16 = switch (tile_offset_method) {
@@ -181,17 +184,17 @@ pub fn Fetcher(Ppu: type, which: enum { win_bg, obj }) type {
             return .fetch_data_low_2;
         }
 
-        fn tick_fetch_data_low_2(self: *This, ppu: *const Ppu) State {
+        fn tick_fetch_data_low_2(self: *This, ppu: PpuInterface) State {
             self.data_low = ppu.mmu.read_vram(ppu, self.addr);
             return .fetch_data_high_1;
         }
 
-        fn tick_fetch_data_high_1(self: *This, _: *const Ppu) State {
+        fn tick_fetch_data_high_1(self: *This, _: PpuInterface) State {
             self.addr += 1;
             return .fetch_data_high_2;
         }
 
-        fn tick_fetch_data_high_2(self: *This, ppu: *const Ppu) State {
+        fn tick_fetch_data_high_2(self: *This, ppu: PpuInterface) State {
             self.data_high = ppu.mmu.read_vram(ppu, self.addr);
 
             if (which == .win_bg and self.virgin) {
@@ -202,7 +205,7 @@ pub fn Fetcher(Ppu: type, which: enum { win_bg, obj }) type {
             return self.attemptImmediatePush();
         }
 
-        fn attemptImmediatePush(self: *This, ppu: *const Ppu) State {
+        fn attemptImmediatePush(self: *This, ppu: PpuInterface) State {
             if (which == .obj) {
                 self.pushObjects(ppu);
                 return .fetch_tile_1;
@@ -212,7 +215,7 @@ pub fn Fetcher(Ppu: type, which: enum { win_bg, obj }) type {
             }
         }
 
-        fn pushObjects(self: *This, ppu: *const Ppu) void {
+        fn pushObjects(self: *This, ppu: PpuInterface) void {
             const pixels = self.calculatePixels();
             const objx = ppu.objects_for_this_scanline[self.obj_idx].x;
 
@@ -242,7 +245,7 @@ pub fn Fetcher(Ppu: type, which: enum { win_bg, obj }) type {
             return curr;
         }
 
-        fn tick_push(self: *This, _: *const Ppu) State {
+        fn tick_push(self: *This, _: PpuInterface) State {
             if (!self.fifo.empty()) {
                 return .push;
             }
