@@ -394,7 +394,7 @@ pub fn Container(comptime cfg: ContainerConfig) type {
                     self.get_oam_dma_mmu(),
                     self.get_internal_memory(),
                 ),
-                .mock => CpuMmu{},
+                .mock => PpuMmu{},
                 .dummy => Dummy{},
             };
         }
@@ -405,7 +405,7 @@ pub fn Container(comptime cfg: ContainerConfig) type {
                     self.get_cartridge(),
                     self.get_internal_memory(),
                 ),
-                .mock => CpuMmu{},
+                .mock => OamDmaMmu{},
                 .dummy => Dummy{},
             };
         }
