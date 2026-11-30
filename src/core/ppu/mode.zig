@@ -73,8 +73,15 @@ const TestPpu = struct {
     video_backend: *VideoBackend,
 
     obj_size: MockTrackedValue(LCDC.ObjSize),
-    bg_window_enable: MockTrackedValue(bool),
-    window_enable: MockTrackedValue(bool),
+
+    bg_win_enable: MockTrackedValue(bool),
+    win_enable: MockTrackedValue(bool),
+
+    bg_win_tile_data_area: MockTrackedValue(LCDC.TileDataMethod),
+
+    bg_tile_map_area: MockTrackedValue(LCDC.TileMapArea),
+    win_tile_map_area: MockTrackedValue(LCDC.TileMapArea),
+
     bg_viewport: struct {
         x: MockTrackedValue(u8),
         y: MockTrackedValue(u8),
@@ -83,6 +90,7 @@ const TestPpu = struct {
         x: MockTrackedValue(u8),
         y: MockTrackedValue(u8),
     },
+
     bg_win_palette: [4]MockTrackedValue(BGP.Color),
     obj_palette_1: [4]MockTrackedValue(BGP.Color),
     obj_palette_2: [4]MockTrackedValue(BGP.Color),
@@ -93,8 +101,15 @@ const TestPpu = struct {
             .video_backend = vid,
 
             .obj_size = .init(.size_8x8),
-            .bg_window_enable = .init(false),
-            .window_enable = .init(false),
+
+            .bg_win_enable = .init(false),
+            .win_enable = .init(false),
+
+            .bg_win_tile_data_area = .init(.method_8800),
+
+            .bg_tile_map_area = .init(.addr_9800_to_9BFF),
+            .win_tile_map_area = .init(.addr_9800_to_9BFF),
+
             .bg_viewport = .{
                 .x = .init(0),
                 .y = .init(0),
@@ -103,6 +118,7 @@ const TestPpu = struct {
                 .x = .init(0),
                 .y = .init(0),
             },
+
             .bg_win_palette = .{
                 .init(.white),
                 .init(.white),
