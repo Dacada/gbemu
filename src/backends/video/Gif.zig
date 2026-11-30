@@ -5,32 +5,32 @@ const This = @This();
 const WIDTH = 160;
 const HEIGHT = 144;
 
-const FrameBuffer = @import("avi/frame_buffer.zig").FrameBuffer(WIDTH, HEIGHT);
-const container = @import("avi/container.zig");
-const AviContainer = container.Container(
+const FrameBuffer = @import("gif/frame_buffer.zig").FrameBuffer(WIDTH, HEIGHT);
+const encoder = @import("gif/encoder.zig");
+const GifEncoder = encoder.Encoder(
     FrameBuffer.PixelArray,
     WIDTH,
     HEIGHT,
-    &[_]container.Color{
+    &[_]encoder.Color{
         .{
-            .blue = 0xFF,
-            .green = 0xFF,
             .red = 0xFF,
+            .green = 0xFF,
+            .blue = 0xFF,
         },
         .{
-            .blue = 0xAA,
-            .green = 0xAA,
             .red = 0xAA,
+            .green = 0xAA,
+            .blue = 0xAA,
         },
         .{
-            .blue = 0x55,
-            .green = 0x55,
             .red = 0x55,
+            .green = 0x55,
+            .blue = 0x55,
         },
         .{
-            .blue = 0x00,
-            .green = 0x00,
             .red = 0x00,
+            .green = 0x00,
+            .blue = 0x00,
         },
     },
 );
@@ -75,12 +75,19 @@ pub fn submit(self: *This, pixel: u2) void {
     }
 }
 
+pub fn reset(self: *This) void {
+    if (self.frames) |*frames| {
+        frames.clearRetainingCapacity();
+    }
+    self.current.reset();
+}
+
 pub fn writeToDisk(self: *This, io: std.Io, filename: []const u8) !void {
     if (self.allocator == null or self.frames == null) {
         @panic("call to writeToDisk before call to setup!");
     }
 
-    const content = try AviContainer.makeRiffContainer(self.frames.?.items, self.allocator.?);
+    const content = try GifEncoder.encode(self.allocator.?, self.frames.?.items);
     defer self.allocator.?.free(content);
 
     const file = try std.Io.Dir.createFileAbsolute(io, filename, .{});

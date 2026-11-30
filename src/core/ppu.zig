@@ -38,13 +38,13 @@ fn PpuInner(c_VideoBackend: type, Interrupt: type, c_Mmu: type, warn: bool, c_Pp
         enabled: TrackedValue(bool),
 
         bg_tile_map_area: TrackedValue(LCDC.TileMapArea),
-        window_tile_map_area: TrackedValue(LCDC.TileMapArea),
-        bg_window_tile_data_area: TrackedValue(LCDC.TileDataMethod),
+        win_tile_map_area: TrackedValue(LCDC.TileMapArea),
+        bg_win_tile_data_area: TrackedValue(LCDC.TileDataMethod),
         obj_size: TrackedValue(LCDC.ObjSize),
 
-        window_enable: TrackedValue(bool),
+        win_enable: TrackedValue(bool),
         obj_enable: TrackedValue(bool),
-        bg_window_enable: TrackedValue(bool), // DMG ONLY -- CGB instead does something with priority
+        bg_win_enable: TrackedValue(bool), // DMG ONLY -- CGB instead does something with priority
 
         int_select: struct {
             mode0: TrackedValue(bool),
@@ -94,13 +94,13 @@ fn PpuInner(c_VideoBackend: type, Interrupt: type, c_Mmu: type, warn: bool, c_Pp
                 .enabled = .init(false),
 
                 .bg_tile_map_area = .init(.addr_9C00_to_9FFF),
-                .window_tile_map_area = .init(.addr_9C00_to_9FFF),
-                .bg_window_tile_data_area = .init(.method_8800),
+                .win_tile_map_area = .init(.addr_9C00_to_9FFF),
+                .bg_win_tile_data_area = .init(.method_8800),
                 .obj_size = .init(.size_8x16),
 
-                .window_enable = .init(false),
+                .win_enable = .init(false),
                 .obj_enable = .init(false),
-                .bg_window_enable = .init(false),
+                .bg_win_enable = .init(false),
 
                 .int_select = .{
                     .mode0 = .init(true),
@@ -176,13 +176,13 @@ fn PpuInner(c_VideoBackend: type, Interrupt: type, c_Mmu: type, warn: bool, c_Pp
             const val: u8 = switch (addr) {
                 0x00 => @bitCast(LCDC{
                     .bg_tile_map_area = self.bg_tile_map_area.resolve(&flag),
-                    .bg_window_enable = self.bg_window_enable.resolve(&flag),
-                    .bg_window_tile_data_area = self.bg_window_tile_data_area.resolve(&flag),
+                    .bg_win_enable = self.bg_win_enable.resolve(&flag),
+                    .bg_win_tile_data_area = self.bg_win_tile_data_area.resolve(&flag),
                     .obj_enable = self.obj_enable.resolve(&flag),
                     .obj_size = self.obj_size.resolve(&flag),
                     .ppu_enable = self.enabled.resolve(&flag),
-                    .window_enable = self.window_enable.resolve(&flag),
-                    .window_tile_map_area = self.window_tile_map_area.resolve(&flag),
+                    .win_enable = self.win_enable.resolve(&flag),
+                    .win_tile_map_area = self.win_tile_map_area.resolve(&flag),
                 }),
                 0x01 => @bitCast(STAT{
                     .ppu_mode = self.mode.tag(),
@@ -228,13 +228,13 @@ fn PpuInner(c_VideoBackend: type, Interrupt: type, c_Mmu: type, warn: bool, c_Pp
                 0x00 => {
                     const reg: LCDC = @bitCast(val);
                     self.bg_tile_map_area.set(reg.bg_tile_map_area, real);
-                    self.bg_window_enable.set(reg.bg_window_enable, real);
-                    self.bg_window_tile_data_area.set(reg.bg_window_tile_data_area, real);
+                    self.bg_win_enable.set(reg.bg_win_enable, real);
+                    self.bg_win_tile_data_area.set(reg.bg_win_tile_data_area, real);
                     self.obj_enable.set(reg.obj_enable, real);
                     self.obj_size.set(reg.obj_size, real);
                     self.enabled.set(reg.ppu_enable, real);
-                    self.window_enable.set(reg.window_enable, real);
-                    self.window_tile_map_area.set(reg.window_tile_map_area, real);
+                    self.win_enable.set(reg.win_enable, real);
+                    self.win_tile_map_area.set(reg.win_tile_map_area, real);
                 },
                 0x01 => {
                     const reg: STAT = @bitCast(val);
@@ -358,22 +358,22 @@ fn PpuInner(c_VideoBackend: type, Interrupt: type, c_Mmu: type, warn: bool, c_Pp
         }
 
         fn poweroff(self: *This) void {
-            self.video_backend.poweroff();
+            self.video_backend.reset();
             self.enabled.set(false, true);
             self.mode.reset();
         }
 
-        fn should_panic(self: *This) void {
+        pub fn should_panic(self: *This) void {
             self.enabled.should_panic = true;
 
             self.bg_tile_map_area.should_panic = true;
-            self.window_tile_map_area.should_panic = true;
-            self.bg_window_tile_data_area.should_panic = true;
+            self.win_tile_map_area.should_panic = true;
+            self.bg_win_tile_data_area.should_panic = true;
             self.obj_size.should_panic = true;
 
-            self.window_enable.should_panic = true;
+            self.win_enable.should_panic = true;
             self.obj_enable.should_panic = true;
-            self.bg_window_enable.should_panic = true;
+            self.bg_win_enable.should_panic = true;
 
             self.int_select.mode0.should_panic = true;
             self.int_select.mode1.should_panic = true;

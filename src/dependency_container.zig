@@ -10,6 +10,7 @@ pub const ContainerConfig = struct {
         nil,
     } = .nil,
     video_backend: enum {
+        gif,
         nil,
     } = .nil,
     scheduler: enum {
@@ -118,6 +119,7 @@ pub fn Container(comptime cfg: ContainerConfig) type {
     };
 
     const c_VideoBackend = switch (cfg.video_backend) {
+        .gif => @import("backends/video/Gif.zig"),
         .nil => @import("backends/video/Null.zig"),
     };
 
@@ -288,6 +290,7 @@ pub fn Container(comptime cfg: ContainerConfig) type {
         fn make_video_backend(_: *This) VideoBackend {
             return switch (cfg.video_backend) {
                 .nil => VideoBackend.init(),
+                .gif => VideoBackend.init(),
             };
         }
 

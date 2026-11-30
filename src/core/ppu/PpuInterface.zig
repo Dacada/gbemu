@@ -12,8 +12,13 @@ video_backend_submit: *const fn (*const anyopaque, u2) void,
 
 obj_size: LCDC.ObjSize,
 
-bg_window_enable: bool,
-window_enable: bool,
+bg_win_enable: bool,
+win_enable: bool,
+
+bg_tile_map_area: LCDC.TileMapArea,
+win_tile_map_area: LCDC.TileMapArea,
+
+bg_win_tile_data_area: LCDC.TileDataMethod,
 
 bg_viewport: struct {
     x: u8,
@@ -59,8 +64,13 @@ pub fn init(ppu: anytype) This {
 
         .obj_size = ppu.obj_size.resolve(null),
 
-        .bg_window_enable = ppu.bg_window_enable.resolve(null),
-        .window_enable = ppu.window_enable.resolve(null),
+        .bg_win_enable = ppu.bg_win_enable.resolve(null),
+        .win_enable = ppu.win_enable.resolve(null),
+
+        .bg_win_tile_data_area = ppu.bg_win_tile_data_area.resolve(null),
+
+        .bg_tile_map_area = ppu.bg_tile_map_area.resolve(null),
+        .win_tile_map_area = ppu.win_tile_map_area.resolve(null),
 
         .bg_viewport = .{
             .x = ppu.bg_viewport.x.resolve(null),

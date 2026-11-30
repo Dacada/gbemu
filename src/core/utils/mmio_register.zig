@@ -252,13 +252,13 @@ pub const LCDC = packed struct(u8) {
         method_8000 = 1,
     };
 
-    bg_window_enable: bool, // DMG ONLY -- Different meaning in CGB
+    bg_win_enable: bool, // DMG ONLY -- Different meaning in CGB
     obj_enable: bool,
     obj_size: ObjSize,
     bg_tile_map_area: TileMapArea,
-    bg_window_tile_data_area: TileDataMethod,
-    window_enable: bool,
-    window_tile_map_area: TileMapArea,
+    bg_win_tile_data_area: TileDataMethod,
+    win_enable: bool,
+    win_tile_map_area: TileMapArea,
     ppu_enable: bool,
 };
 

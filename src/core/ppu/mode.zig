@@ -906,8 +906,8 @@ fn Mode3Generic(c_Fetcher: fn (FetcherType) type, c_Fifo: type) type {
 
             self.setActiveFetcher(data);
             switch (self.active_fetcher) {
-                .win_bg => self.bg_win_fetcher.tick(ppu, &self.bg_win_fifo),
-                .obj => self.obj_fetcher.tick(ppu, &self.obj_fifo),
+                .win_bg => self.bg_win_fetcher.tick(ppu, data, &self.bg_win_fifo),
+                .obj => self.obj_fetcher.tick(ppu, data, &self.obj_fifo),
             }
             self.setActiveFetcher(data);
 
@@ -941,10 +941,10 @@ fn Mode3Generic(c_Fetcher: fn (FetcherType) type, c_Fifo: type) type {
         }
 
         fn shouldBeInWinMode(self: This, data: *ModeData, ppu: PpuInterface) bool {
-            if (!ppu.bg_window_enable) {
+            if (!ppu.bg_win_enable) {
                 return false;
             }
-            if (!ppu.window_enable) {
+            if (!ppu.win_enable) {
                 return false;
             }
             if (!data.wy_eq_ly) {
@@ -997,7 +997,7 @@ fn Mode3Generic(c_Fetcher: fn (FetcherType) type, c_Fifo: type) type {
 
             var bg_win_pixel = self.bg_win_fifo.pop();
 
-            if (!ppu.bg_window_enable) {
+            if (!ppu.bg_win_enable) {
                 bg_win_pixel.color_idx = 0;
             }
 

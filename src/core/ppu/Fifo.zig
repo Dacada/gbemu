@@ -20,7 +20,7 @@ pub inline fn reset(self: *This) void {
     self.tail = 0;
 }
 
-inline fn size(self: This) u8 {
+pub inline fn size(self: This) u8 {
     return self.tail -% self.head;
 }
 
@@ -32,7 +32,7 @@ inline fn full(self: This) bool {
     return self.size() == SIZE;
 }
 
-inline fn push(self: *This, val: Pixel) void {
+pub inline fn push(self: *This, val: Pixel) void {
     if (self.full()) {
         @panic("attempt to push to full fifo");
     }
@@ -41,7 +41,7 @@ inline fn push(self: *This, val: Pixel) void {
     self.tail +%= 1;
 }
 
-inline fn at(self: *This, idx: u8) *Pixel {
+pub inline fn at(self: *This, idx: u8) *Pixel {
     if (idx >= self.size()) {
         @panic("attempt to index fifo with invalid size");
     }
