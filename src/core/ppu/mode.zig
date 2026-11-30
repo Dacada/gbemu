@@ -1058,7 +1058,7 @@ fn InnerMode(Ppu: type, ModeUnion_c: type) type {
 
         pub fn init() This {
             return .{
-                .inner = .{ .Mode0 = .init() },
+                .inner = .{ .Mode2 = .init() },
                 .data = .{},
             };
         }

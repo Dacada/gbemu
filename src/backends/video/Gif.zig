@@ -66,8 +66,12 @@ pub fn submit(self: *This, pixel: u2) void {
         @panic("call to submit before call to setup!");
     }
 
-    const full = self.current.push(pixel);
-    if (full) {
+    self.current.push(pixel);
+    self.handleFullFrame();
+}
+
+fn handleFullFrame(self: *This) void {
+    if (self.current.full()) {
         self.frames.?.append(self.allocator.?, self.current.pixels) catch {
             @panic("error during submit");
         };
@@ -86,6 +90,8 @@ pub fn writeToDisk(self: *This, io: std.Io, filename: []const u8) !void {
     if (self.allocator == null or self.frames == null) {
         @panic("call to writeToDisk before call to setup!");
     }
+
+    self.handleFullFrame();
 
     const content = try GifEncoder.encode(self.allocator.?, self.frames.?.items);
     defer self.allocator.?.free(content);

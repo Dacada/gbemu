@@ -8,58 +8,44 @@ const Container = lib.Container(.{
     .debugger = .mock,
 });
 
-// test "sanity" {
-//     var container = Container.init();
-//     var video = container.get_video_backend();
+test "sanity" {
+    var container = Container.init();
+    var video = container.get_video_backend();
 
-//     try video.setup(std.testing.allocator);
-//     defer video.deinit();
+    try video.setup(std.testing.allocator);
+    defer video.deinit();
 
-//     for (0..120) |frame| {
-//         for (0..144) |y| {
-//             for (0..160) |x| {
-//                 const pixel: u2 = @intCast(
-//                     if (y < 72)
-//                         if (x < 80)
-//                             (x + frame) % 2 * 3
-//                         else
-//                             1 + (y / 4) % 2
-//                     else if (x < 80)
-//                         ((x / 8 + y / 8) % 2) * 3
-//                     else
-//                         (x - 80) / 20,
-//                 );
+    for (0..120) |frame| {
+        for (0..144) |y| {
+            for (0..160) |x| {
+                const pixel: u2 = @intCast(
+                    if (y < 72)
+                        if (x < 80)
+                            (x + frame) % 2 * 3
+                        else
+                            1 + (y / 4) % 2
+                    else if (x < 80)
+                        ((x / 8 + y / 8) % 2) * 3
+                    else
+                        (x - 80) / 20,
+                );
 
-//                 video.submit(pixel);
-//             }
-//         }
-//     }
+                video.submit(pixel);
+            }
+        }
+    }
 
-//     const tmp_file = "/tmp/sanity.gif";
-//     try video.writeToDisk(std.testing.io, tmp_file);
-// }
+    const tmp_file = "/tmp/sanity.gif";
+    try video.writeToDisk(std.testing.io, tmp_file);
+    try util.expectIdenticalFiles("res/sanity.gif", std.testing.io, "/tmp/sanity.gif", std.testing.allocator);
+}
 
-const RunPpuData = struct {
-    mode0: usize = 0,
-    mode1: usize = 0,
-    mode2: usize = 0,
-    mode3: usize = 0,
-};
-
-fn runPpu(ppu: *Container.Ppu, dots: usize) RunPpuData {
+fn runPpu(ppu: *Container.Ppu, dots: usize) void {
     var divider: u2 = 0;
     for (0..dots) |_| {
         ppu.tick(divider);
         divider +%= 1;
     }
-
-    // TODO: not testing timing yet
-    return RunPpuData{
-        .mode0 = 0,
-        .mode1 = 0,
-        .mode2 = 0,
-        .mode3 = 0,
-    };
 }
 
 var vram_array: [Container.InternalMemory.VRAM_SIZE * 2]u8 = undefined;
@@ -96,6 +82,14 @@ const Tile = struct {
 
             if (alphabet.len != 4) {
                 @compileError("palette must be 4 characters");
+            }
+
+            for (0..4) |a| {
+                for (a + 1..4) |b| {
+                    if (alphabet[a] == alphabet[b]) {
+                        @compileError("ambiguous alphabet");
+                    }
+                }
             }
 
             var i = 0;
@@ -143,23 +137,30 @@ const Tile = struct {
     }
 };
 
-fn testPpu(
-    comptime name: []const u8,
+const DotAction = struct {
+    dot: usize,
+    action: *const fn (*Container) bool,
+};
+
+const TestPpuArgs = struct {
     container: *Container,
     ppu_flags: PpuFlags,
-    bg_viewport: Point2D,
-    win_viewport: Point2D,
+    bg_viewport: Point2D = .{},
+    win_viewport: Point2D = .{},
     oam: []const u8,
-    low_tilemap: ?[]const u8,
-    high_tilemap: ?[]const u8,
-    tile_block_1: ?[]const Tile,
-    tile_block_2: ?[]const Tile,
-    tile_block_3: ?[]const Tile,
-) !void {
-    var cpu_mmu = container.get_cpu_mmu();
-    var ppu = container.get_ppu();
-    var memory = container.get_internal_memory();
-    var video = container.get_video_backend();
+    low_tilemap: ?[]const u8 = null,
+    high_tilemap: ?[]const u8 = null,
+    tile_block_1: ?[]const Tile = null,
+    tile_block_2: ?[]const Tile = null,
+    tile_block_3: ?[]const Tile = null,
+    plan: []const DotAction,
+};
+
+fn testPpu(comptime name: []const u8, args: TestPpuArgs) !void {
+    var cpu_mmu = args.container.get_cpu_mmu();
+    var ppu = args.container.get_ppu();
+    var memory = args.container.get_internal_memory();
+    var video = args.container.get_video_backend();
 
     ppu.should_panic();
 
@@ -168,52 +169,52 @@ fn testPpu(
     defer video.deinit();
 
     for (0xFE00..0xFEA0) |addr| {
-        cpu_mmu.write(@intCast(addr), oam[addr - 0xFE00]);
+        cpu_mmu.write(@intCast(addr), args.oam[addr - 0xFE00]);
     }
 
-    if (low_tilemap) |data| {
+    if (args.low_tilemap) |data| {
         for (0x9800..0x9C00) |addr| {
             cpu_mmu.write(@intCast(addr), data[addr - 0x9800]);
         }
     }
 
-    if (high_tilemap) |data| {
+    if (args.high_tilemap) |data| {
         for (0x9C00..0xA000) |addr| {
             cpu_mmu.write(@intCast(addr), data[addr - 0x9C00]);
         }
     }
 
-    if (tile_block_1) |data| {
+    if (args.tile_block_1) |data| {
         for (0x8000..0x8800) |addr| {
             const rel = addr - 0x8000;
             cpu_mmu.write(@intCast(addr), data[rel / 16].data[rel % 16]);
         }
     }
 
-    if (tile_block_2) |data| {
+    if (args.tile_block_2) |data| {
         for (0x8800..0x9000) |addr| {
             const rel = addr - 0x8800;
             cpu_mmu.write(@intCast(addr), data[rel / 16].data[rel % 16]);
         }
     }
 
-    if (tile_block_3) |data| {
+    if (args.tile_block_3) |data| {
         for (0x9000..0x9800) |addr| {
             const rel = addr - 0x9000;
             cpu_mmu.write(@intCast(addr), data[rel / 16].data[rel % 16]);
         }
     }
 
-    cpu_mmu.write(0xFF40, @bitCast(ppu_flags));
+    cpu_mmu.write(0xFF40, @bitCast(args.ppu_flags));
 
     // disable interrupts
     cpu_mmu.write(0xFF41, 0x00);
 
-    cpu_mmu.write(0xFF42, bg_viewport.y);
-    cpu_mmu.write(0xFF43, bg_viewport.x);
+    cpu_mmu.write(0xFF42, args.bg_viewport.y);
+    cpu_mmu.write(0xFF43, args.bg_viewport.x);
 
-    cpu_mmu.write(0xFF4A, win_viewport.y);
-    cpu_mmu.write(0xFF4B, win_viewport.x);
+    cpu_mmu.write(0xFF4A, args.win_viewport.y);
+    cpu_mmu.write(0xFF4B, args.win_viewport.x);
 
     // lyc
     cpu_mmu.write(0xFF45, 0x00);
@@ -223,23 +224,32 @@ fn testPpu(
     cpu_mmu.write(0xFF48, 0xE4);
     cpu_mmu.write(0xFF49, 0xE4);
 
-    // TODO: not testing timing yet
-    const expected_run_data = RunPpuData{
-        .mode0 = 0,
-        .mode1 = 0,
-        .mode2 = 0,
-        .mode3 = 0,
-    };
+    var current_dot: usize = 0;
+    for (args.plan) |p| {
+        if (p.dot < current_dot) {
+            @panic("unsorted plan");
+        }
 
-    const run_data = runPpu(ppu, dots_per_frame * 60);
+        const remaining = p.dot - current_dot;
+        if (remaining > 0) {
+            runPpu(ppu, remaining);
+        }
+        current_dot += remaining;
 
-    try std.testing.expectEqual(expected_run_data, run_data);
+        if (p.action(args.container)) {
+            std.debug.print("action requested abort\n", .{});
+        }
+    }
 
     const tmp_filename = std.fmt.comptimePrint("/tmp/{s}.gif", .{name});
     const res_filename = std.fmt.comptimePrint("res/{s}.gif", .{name});
 
     try video.writeToDisk(std.testing.io, tmp_filename);
     try util.expectIdenticalFiles(res_filename, std.testing.io, tmp_filename, std.testing.allocator);
+}
+
+fn noopAction(_: *Container) bool {
+    return false;
 }
 
 test "one tile background" {
@@ -269,17 +279,126 @@ test "one tile background" {
         \\.oO@.oO@
     );
 
+    const plan = [_]DotAction{
+        .{
+            .dot = dots_per_frame * 60,
+            .action = &noopAction,
+        },
+    };
+
     try testPpu(
         "oneTileBackground",
-        &container,
-        ppu,
-        .{},
-        .{},
-        &oam,
-        &low_tilemap,
-        null,
-        &tile_block_1,
-        null,
-        null,
+        .{
+            .container = &container,
+            .ppu_flags = ppu,
+            .oam = &oam,
+            .low_tilemap = &low_tilemap,
+            .tile_block_1 = &tile_block_1,
+            .plan = &plan,
+        },
+    );
+}
+
+fn scrollBgDiagAction(container: *Container) bool {
+    const X_ADDR = 0xFF43;
+    const Y_ADDR = 0xFF42;
+
+    var cpu_mmu = container.get_cpu_mmu();
+
+    const x = cpu_mmu.read(X_ADDR);
+    const y = cpu_mmu.read(Y_ADDR);
+
+    cpu_mmu.write(X_ADDR, x +% 1);
+    cpu_mmu.write(Y_ADDR, y +% 1);
+
+    return false;
+}
+
+test "four tile scrolling background" {
+    var container = Container.init();
+
+    const ppu = PpuFlags{
+        .ppu_enable = true,
+        .bg_win_enable = true,
+        .bg_win_tile_data_method_unsigned = true,
+    };
+
+    // no sprites, but scan still happens, initialize it
+    const oam: [0xA0]u8 = @splat(0xFF);
+
+    // bg tile map alternates tiles 0-4
+    const low_tilemap = blk: {
+        var data: [0x400]u8 = undefined;
+        for (0..0x400) |i| {
+            data[i] = @intCast(i % 4);
+        }
+        break :blk data;
+    };
+
+    var tile_block_1: [128]Tile = @splat(.blank());
+    tile_block_1[0] = .ascii(".oO@",
+        \\@.......
+        \\@@......
+        \\@@@.....
+        \\@@@@....
+        \\@@@@@...
+        \\@@@@@@..
+        \\@@@@@@@.
+        \\@@@@@@@@
+    );
+    tile_block_1[1] = .ascii(".oO@",
+        \\oooooooo
+        \\o......o
+        \\o......o
+        \\o......o
+        \\o......o
+        \\o......o
+        \\o......o
+        \\oooooooo
+    );
+    tile_block_1[2] = .ascii(".oO@",
+        \\O.......
+        \\.O......
+        \\..O.....
+        \\...O....
+        \\....O...
+        \\.....O..
+        \\......O.
+        \\.......O
+    );
+    tile_block_1[3] = .ascii(".oO@",
+        \\@@@@@@@@
+        \\OOOOOOOO
+        \\oooooooo
+        \\........
+        \\@@@@@@@@
+        \\OOOOOOOO
+        \\oooooooo
+        \\........
+    );
+
+    const plan = blk: {
+        var data: [60]DotAction = undefined;
+        for (0..59) |i| {
+            data[i] = .{
+                .dot = dots_per_frame * (i + 1),
+                .action = &scrollBgDiagAction,
+            };
+        }
+        data[59].dot = dots_per_frame * 60;
+        data[59].action = &noopAction;
+        break :blk data;
+    };
+
+    try testPpu(
+        "fourTileScrollingBackground",
+        .{
+            .container = &container,
+            .ppu_flags = ppu,
+            .oam = &oam,
+            .low_tilemap = &low_tilemap,
+            .tile_block_1 = &tile_block_1,
+            .plan = &plan,
+        },
     );
 }
