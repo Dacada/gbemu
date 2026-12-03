@@ -245,7 +245,7 @@ pub fn Encoder(PixelArray: type, width: comptime_int, height: comptime_int, pale
 
         fn writeFrameHeader(self: *This, allocator: Allocator) !void {
             const gce_packed_fields = GraphicControlExtensionPackedFields{
-                .disposal_method = 1,
+                .disposal_method = 0,
                 .transparency = false,
                 .user_input = false,
             };

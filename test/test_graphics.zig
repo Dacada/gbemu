@@ -135,11 +135,48 @@ const Tile = struct {
             break :blk data;
         } };
     }
+
+    fn procedural(comptime pixel: *const fn (usize, usize) u2) Tile {
+        return .{ .data = comptime blk: {
+            var data: [16]u8 = @splat(0);
+
+            for (0..8) |y| {
+                for (0..8) |x| {
+                    const p = pixel(x, y);
+                    const bit = 7 - x;
+                    if (p & 0b01 != 0) {
+                        data[y * 2] |= 1 << bit;
+                    }
+                    if (p & 0b10 != 0) {
+                        data[y * 2 + 1] |= 1 << bit;
+                    }
+                }
+            }
+
+            break :blk data;
+        } };
+    }
 };
 
 const DotAction = struct {
+    const Action = *const fn (*Container) bool;
+
+    fn CombineActions(comptime actions: []const Action) Action {
+        const combiner = struct {
+            fn combined(container: *Container) bool {
+                inline for (actions) |action| {
+                    if (action(container)) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        };
+        return &combiner.combined;
+    }
+
     dot: usize,
-    action: *const fn (*Container) bool,
+    action: Action,
 };
 
 const TestPpuArgs = struct {
@@ -147,7 +184,7 @@ const TestPpuArgs = struct {
     ppu_flags: PpuFlags,
     bg_viewport: Point2D = .{},
     win_viewport: Point2D = .{},
-    oam: []const u8,
+    oam: ?[]const u8 = null,
     low_tilemap: ?[]const u8 = null,
     high_tilemap: ?[]const u8 = null,
     tile_block_1: ?[]const Tile = null,
@@ -168,8 +205,14 @@ fn testPpu(comptime name: []const u8, args: TestPpuArgs) !void {
     try video.setup(std.testing.allocator);
     defer video.deinit();
 
-    for (0xFE00..0xFEA0) |addr| {
-        cpu_mmu.write(@intCast(addr), args.oam[addr - 0xFE00]);
+    if (args.oam) |data| {
+        for (0xFE00..0xFEA0) |addr| {
+            cpu_mmu.write(@intCast(addr), data[addr - 0xFE00]);
+        }
+    } else {
+        for (0xFE00..0xFEA0) |addr| {
+            cpu_mmu.write(@intCast(addr), 0xFF);
+        }
     }
 
     if (args.low_tilemap) |data| {
@@ -261,9 +304,6 @@ test "one tile background" {
         .bg_win_tile_data_method_unsigned = true,
     };
 
-    // no sprites, but scan still happens, initialize it
-    const oam: [0xA0]u8 = @splat(0xFF);
-
     // bg tile map all tile 0
     const low_tilemap: [0x400]u8 = @splat(0);
 
@@ -291,7 +331,6 @@ test "one tile background" {
         .{
             .container = &container,
             .ppu_flags = ppu,
-            .oam = &oam,
             .low_tilemap = &low_tilemap,
             .tile_block_1 = &tile_block_1,
             .plan = &plan,
@@ -322,9 +361,6 @@ test "four tile scrolling background" {
         .bg_win_enable = true,
         .bg_win_tile_data_method_unsigned = true,
     };
-
-    // no sprites, but scan still happens, initialize it
-    const oam: [0xA0]u8 = @splat(0xFF);
 
     // bg tile map alternates tiles 0-4
     const low_tilemap = blk: {
@@ -378,15 +414,15 @@ test "four tile scrolling background" {
     );
 
     const plan = blk: {
-        var data: [60]DotAction = undefined;
-        for (0..59) |i| {
+        var data: [512]DotAction = undefined;
+        for (0..511) |i| {
             data[i] = .{
                 .dot = dots_per_frame * (i + 1),
                 .action = &scrollBgDiagAction,
             };
         }
-        data[59].dot = dots_per_frame * 60;
-        data[59].action = &noopAction;
+        data[511].dot = dots_per_frame * 512;
+        data[511].action = &noopAction;
         break :blk data;
     };
 
@@ -395,9 +431,152 @@ test "four tile scrolling background" {
         .{
             .container = &container,
             .ppu_flags = ppu,
-            .oam = &oam,
             .low_tilemap = &low_tilemap,
             .tile_block_1 = &tile_block_1,
+            .plan = &plan,
+        },
+    );
+}
+
+fn TilePixel(comptime id: usize) type {
+    return struct {
+        fn pixel(x: usize, y: usize) u2 {
+            // Orientation markers.
+            if (y == 0) {
+                return switch (x) {
+                    0 => 3,
+                    7 => 1,
+                    else => 0,
+                };
+            }
+
+            // Unique tile identifier.
+            if (y == 1 and x < 5) {
+                return @truncate(id >> @intCast(x * 2));
+            }
+
+            // Index-dependent geometric pattern.
+            return @truncate(
+                (id * (x + 1) +
+                    (id >> 3) * (y + 1) +
+                    x * y + y * y) ^
+                    (id >> @intCast(x % 7)),
+            );
+        }
+    };
+}
+
+fn setLcdcBit(container: *Container, bit: u3, enabled: bool) void {
+    const LCDC_ADDR = 0xFF40;
+    const mask: u8 = @as(u8, 1) << bit;
+
+    var cpu_mmu = container.get_cpu_mmu();
+    const lcdc = cpu_mmu.read(LCDC_ADDR);
+
+    cpu_mmu.write(
+        LCDC_ADDR,
+        if (enabled) lcdc | mask else lcdc & ~mask,
+    );
+}
+
+fn setSignedBgAddressing(container: *Container) bool {
+    setLcdcBit(container, 4, false);
+    return false;
+}
+
+fn setUnsignedBgAddressing(container: *Container) bool {
+    setLcdcBit(container, 4, true);
+    return false;
+}
+
+fn setBgTileMapHigh(container: *Container) bool {
+    setLcdcBit(container, 3, true);
+    return false;
+}
+
+fn setBgTileMapLow(container: *Container) bool {
+    setLcdcBit(container, 3, false);
+    return false;
+}
+
+test "bg addressing" {
+    var container = Container.init();
+
+    const ppu = PpuFlags{
+        .ppu_enable = true,
+        .bg_win_enable = true,
+        .bg_win_tile_data_method_unsigned = true,
+    };
+
+    const low_tilemap, const high_tilemap = blk: {
+        var low_data: [0x400]u8 = undefined;
+        var high_data: [0x400]u8 = undefined;
+
+        for (0..0x400) |i| {
+            const x = i % 32;
+            const y = i / 32;
+
+            low_data[i] = @truncate(x + y * 13);
+            high_data[i] = @truncate(255 - x + y * 17);
+        }
+
+        break :blk .{ low_data, high_data };
+    };
+
+    const tile_block: [3][128]Tile = comptime blk: {
+        @setEvalBranchQuota(1_000_000);
+        var data: [3][128]Tile = undefined;
+        for (0..3) |block| {
+            for (0..128) |i| {
+                data[block][i] = Tile.procedural(TilePixel(block * 128 + i).pixel);
+            }
+        }
+        break :blk data;
+    };
+
+    const plan = comptime blk: {
+        var data: [1024]DotAction = undefined;
+
+        for (0..data.len) |i| {
+            const frame = i + 1;
+
+            const action = switch (frame) {
+                256 => DotAction.CombineActions(&.{
+                    &scrollBgDiagAction,
+                    &setSignedBgAddressing,
+                }),
+                512 => DotAction.CombineActions(&.{
+                    &scrollBgDiagAction,
+                    &setBgTileMapHigh,
+                    &setUnsignedBgAddressing,
+                }),
+                768 => DotAction.CombineActions(&.{
+                    &scrollBgDiagAction,
+                    &setSignedBgAddressing,
+                }),
+                1024 => &noopAction,
+                else => &scrollBgDiagAction,
+            };
+
+            data[i] = .{
+                .dot = dots_per_frame * frame,
+                .action = action,
+            };
+        }
+
+        break :blk data;
+    };
+
+    try testPpu(
+        "bgAddressing",
+        .{
+            .container = &container,
+            .ppu_flags = ppu,
+            .low_tilemap = &low_tilemap,
+            .high_tilemap = &high_tilemap,
+            .tile_block_1 = &tile_block[0],
+            .tile_block_2 = &tile_block[1],
+            .tile_block_3 = &tile_block[2],
             .plan = &plan,
         },
     );

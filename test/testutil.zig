@@ -328,8 +328,13 @@ pub fn expectIdenticalFiles(comptime expected: []const u8, io: std.Io, actual: [
 
     const actualFile = try std.Io.Dir.openFileAbsolute(io, actual, .{});
     defer actualFile.close(io);
+
+    const stat = try actualFile.stat(io);
+    try std.testing.expectEqual(expectedBytes.len, stat.size);
+
     var buff: [0x1000]u8 = undefined;
     var reader = actualFile.reader(io, &buff);
+
     const actualBytes = try reader.interface.readAlloc(allocator, expectedBytes.len);
     defer allocator.free(actualBytes);
 
