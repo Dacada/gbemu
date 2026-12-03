@@ -302,10 +302,10 @@ fn testPpu(comptime name: []const u8, args: TestPpuArgs) !void {
     }
 
     const tmp_filename = std.fmt.comptimePrint("/tmp/{s}.gif", .{name});
-    //const res_filename = std.fmt.comptimePrint("res/{s}.gif", .{name});
+    const res_filename = std.fmt.comptimePrint("res/{s}.gif", .{name});
 
     try video.writeToDisk(std.testing.io, tmp_filename);
-    //try util.expectIdenticalFiles(res_filename, std.testing.io, tmp_filename, std.testing.allocator);
+    try util.expectIdenticalFiles(res_filename, std.testing.io, tmp_filename, std.testing.allocator);
 }
 
 fn noopAction(_: *Container, _: *const anyopaque) bool {
@@ -770,6 +770,221 @@ test "bg state" {
             .ppu_flags = ppu,
             .low_tilemap = &low_tilemap,
             .tile_block_1 = &tile_block_1,
+            .plan = &plan,
+        },
+    );
+}
+
+fn setScx(container: *Container, args: *const anyopaque) bool {
+    const SCX_ADDR = 0xFF43;
+    const val: *const u8 = @ptrCast(args);
+
+    var cpu_mmu = container.get_cpu_mmu();
+    cpu_mmu.write(SCX_ADDR, val.*);
+
+    return false;
+}
+
+fn setScy(container: *Container, args: *const anyopaque) bool {
+    const SCY_ADDR = 0xFF42;
+    const val: *const u8 = @ptrCast(args);
+
+    var cpu_mmu = container.get_cpu_mmu();
+    cpu_mmu.write(SCY_ADDR, val.*);
+
+    return false;
+}
+
+fn resetBgState(container: *Container, _: *const anyopaque) bool {
+    var cpu_mmu = container.get_cpu_mmu();
+
+    cpu_mmu.write(0xFF42, 0);
+    cpu_mmu.write(0xFF43, 0);
+    cpu_mmu.write(0xFF47, 0xE4);
+
+    setLcdcBit(container, 0, true);
+    setLcdcBit(container, 3, false);
+    setLcdcBit(container, 4, true);
+
+    return false;
+}
+
+test "bg raster" {
+    var container = Container.init();
+
+    const ppu = PpuFlags{
+        .ppu_enable = true,
+        .bg_win_enable = true,
+        .bg_win_tile_data_method_unsigned = true,
+    };
+
+    const low_tilemap, const high_tilemap = blk: {
+        var low_data: [0x400]u8 = undefined;
+        var high_data: [0x400]u8 = undefined;
+
+        for (0..0x400) |i| {
+            const x = i % 32;
+            const y = i / 32;
+
+            low_data[i] = @intCast((x + y) % 4);
+            high_data[i] = @intCast((3 + y - x % 4) % 4);
+        }
+
+        break :blk .{ low_data, high_data };
+    };
+
+    var tile_block_1: [128]Tile = @splat(.blank());
+
+    tile_block_1[0] = .ascii(".oO@",
+        \\@.......
+        \\@@......
+        \\@@@.....
+        \\@@@@....
+        \\@@@@@...
+        \\@@@@@@..
+        \\@@@@@@@.
+        \\@@@@@@@@
+    );
+
+    tile_block_1[1] = .ascii(".oO@",
+        \\oooooooo
+        \\o......o
+        \\o......o
+        \\o......o
+        \\o......o
+        \\o......o
+        \\o......o
+        \\oooooooo
+    );
+
+    tile_block_1[2] = .ascii(".oO@",
+        \\O.......
+        \\.O......
+        \\..O.....
+        \\...O....
+        \\....O...
+        \\.....O..
+        \\......O.
+        \\.......O
+    );
+
+    tile_block_1[3] = .ascii(".oO@",
+        \\@@@@@@@@
+        \\OOOOOOOO
+        \\oooooooo
+        \\........
+        \\@@@@@@@@
+        \\OOOOOOOO
+        \\oooooooo
+        \\........
+    );
+
+    // Signed addressing uses inverted versions
+    // of the original four tiles.
+    var tile_block_3 = tile_block_1;
+
+    for (tile_block_3[0..4]) |*tile| {
+        tile.invert();
+    }
+
+    const plan = comptime blk: {
+        const frame_count = 9;
+        const actions_per_frame = 4;
+
+        const hblank_action_dot = 400;
+        const vblank_action_dot = dots_per_line * 145;
+
+        const bgp_values = [_]u8{
+            0x39, 0x4E, 0x93,
+        };
+
+        const scroll_values = [_]u8{
+            5, 17, 251,
+        };
+
+        const dummy: u8 = 0;
+
+        var data: [frame_count * actions_per_frame]DotAction =
+            undefined;
+
+        for (0..frame_count) |frame| {
+            for (0..actions_per_frame) |band| {
+                const i = frame * actions_per_frame + band;
+
+                const action = if (band == 3)
+                    switch (frame) {
+                        // Restore the inverted tiles as well.
+                        7 => DotAction.CombineActions(&.{
+                            &invertTiles,
+                            &resetBgState,
+                        }),
+                        8 => &noopAction,
+                        else => &resetBgState,
+                    }
+                else switch (frame) {
+                    1 => &setBgp,
+                    2 => &setScx,
+                    3 => &setScy,
+
+                    4 => if (band % 2 == 0)
+                        &setBgTileMapHigh
+                    else
+                        &setBgTileMapLow,
+
+                    5 => if (band % 2 == 0)
+                        &setSignedBgAddressing
+                    else
+                        &setUnsignedBgAddressing,
+
+                    6 => if (band % 2 == 0)
+                        &disableBg
+                    else
+                        &enableBg,
+
+                    7 => &invertTiles,
+
+                    else => &noopAction,
+                };
+
+                const args: *const u8 = if (band == 3)
+                    &dummy
+                else switch (frame) {
+                    1 => &bgp_values[band],
+                    2, 3 => &scroll_values[band],
+                    else => &dummy,
+                };
+
+                const dot = if (band == 3)
+                    if (frame == frame_count - 1)
+                        dots_per_frame * frame_count
+                    else
+                        dots_per_frame * frame +
+                            vblank_action_dot
+                else
+                    dots_per_frame * frame +
+                        dots_per_line * ((band + 1) * 36 - 1) +
+                        hblank_action_dot;
+
+                data[i] = .{
+                    .dot = dot,
+                    .action = action,
+                    .args = @ptrCast(args),
+                };
+            }
+        }
+
+        break :blk data;
+    };
+
+    try testPpu(
+        "bgRaster",
+        .{
+            .container = &container,
+            .ppu_flags = ppu,
+            .low_tilemap = &low_tilemap,
+            .high_tilemap = &high_tilemap,
+            .tile_block_1 = &tile_block_1,
+            .tile_block_3 = &tile_block_3,
             .plan = &plan,
         },
     );
