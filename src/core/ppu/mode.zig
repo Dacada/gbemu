@@ -995,6 +995,10 @@ fn Mode3Generic(c_Fetcher: fn (FetcherType) type, c_Fifo: type) type {
         fn renderPixel(self: *This, ppu: PpuInterface) ?u2 {
             const pixel, const which = self.resolvePixel(ppu) orelse return null;
 
+            if (which == .bg_win and !ppu.bg_win_enable) {
+                return 0;
+            }
+
             const palette = switch (which) {
                 .bg_win => ppu.bg_win_palette,
                 .obj => switch (pixel.palette) {

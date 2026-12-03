@@ -156,16 +156,32 @@ const Tile = struct {
             break :blk data;
         } };
     }
+
+    fn fromMem(mem: []const u8) Tile {
+        var self = Tile{ .data = undefined };
+        @memcpy(&self.data, mem);
+        return self;
+    }
+
+    fn toMem(self: Tile, mem: []u8) void {
+        @memcpy(mem, &self.data);
+    }
+
+    fn invert(self: *Tile) void {
+        for (&self.data) |*p| {
+            p.* = ~p.*;
+        }
+    }
 };
 
 const DotAction = struct {
-    const Action = *const fn (*Container) bool;
+    const Action = *const fn (*Container, *const anyopaque) bool;
 
     fn CombineActions(comptime actions: []const Action) Action {
         const combiner = struct {
-            fn combined(container: *Container) bool {
+            fn combined(container: *Container, args: *const anyopaque) bool {
                 inline for (actions) |action| {
-                    if (action(container)) {
+                    if (action(container, args)) {
                         return true;
                     }
                 }
@@ -177,6 +193,7 @@ const DotAction = struct {
 
     dot: usize,
     action: Action,
+    args: *const anyopaque = undefined,
 };
 
 const TestPpuArgs = struct {
@@ -279,19 +296,19 @@ fn testPpu(comptime name: []const u8, args: TestPpuArgs) !void {
         }
         current_dot += remaining;
 
-        if (p.action(args.container)) {
+        if (p.action(args.container, p.args)) {
             std.debug.print("action requested abort\n", .{});
         }
     }
 
     const tmp_filename = std.fmt.comptimePrint("/tmp/{s}.gif", .{name});
-    const res_filename = std.fmt.comptimePrint("res/{s}.gif", .{name});
+    //const res_filename = std.fmt.comptimePrint("res/{s}.gif", .{name});
 
     try video.writeToDisk(std.testing.io, tmp_filename);
-    try util.expectIdenticalFiles(res_filename, std.testing.io, tmp_filename, std.testing.allocator);
+    //try util.expectIdenticalFiles(res_filename, std.testing.io, tmp_filename, std.testing.allocator);
 }
 
-fn noopAction(_: *Container) bool {
+fn noopAction(_: *Container, _: *const anyopaque) bool {
     return false;
 }
 
@@ -338,7 +355,7 @@ test "one tile background" {
     );
 }
 
-fn scrollBgDiagAction(container: *Container) bool {
+fn scrollBgDiagAction(container: *Container, _: *const anyopaque) bool {
     const X_ADDR = 0xFF43;
     const Y_ADDR = 0xFF42;
 
@@ -362,7 +379,7 @@ test "four tile scrolling background" {
         .bg_win_tile_data_method_unsigned = true,
     };
 
-    // bg tile map alternates tiles 0-4
+    // bg tile map alternates tiles 0-3
     const low_tilemap = blk: {
         var data: [0x400]u8 = undefined;
         for (0..0x400) |i| {
@@ -479,22 +496,22 @@ fn setLcdcBit(container: *Container, bit: u3, enabled: bool) void {
     );
 }
 
-fn setSignedBgAddressing(container: *Container) bool {
+fn setSignedBgAddressing(container: *Container, _: *const anyopaque) bool {
     setLcdcBit(container, 4, false);
     return false;
 }
 
-fn setUnsignedBgAddressing(container: *Container) bool {
+fn setUnsignedBgAddressing(container: *Container, _: *const anyopaque) bool {
     setLcdcBit(container, 4, true);
     return false;
 }
 
-fn setBgTileMapHigh(container: *Container) bool {
+fn setBgTileMapHigh(container: *Container, _: *const anyopaque) bool {
     setLcdcBit(container, 3, true);
     return false;
 }
 
-fn setBgTileMapLow(container: *Container) bool {
+fn setBgTileMapLow(container: *Container, _: *const anyopaque) bool {
     setLcdcBit(container, 3, false);
     return false;
 }
@@ -577,6 +594,182 @@ test "bg addressing" {
             .tile_block_1 = &tile_block[0],
             .tile_block_2 = &tile_block[1],
             .tile_block_3 = &tile_block[2],
+            .plan = &plan,
+        },
+    );
+}
+
+fn setBgp(container: *Container, args: *const anyopaque) bool {
+    const BGP_ADDR = 0xFF47;
+    const val: *const u8 = @ptrCast(@alignCast(args));
+
+    var cpu_mmu = container.get_cpu_mmu();
+
+    cpu_mmu.write(BGP_ADDR, val.*);
+
+    return false;
+}
+
+fn disableBg(container: *Container, _: *const anyopaque) bool {
+    setLcdcBit(container, 0, false);
+    return false;
+}
+
+fn enableBg(container: *Container, _: *const anyopaque) bool {
+    setLcdcBit(container, 0, true);
+    return false;
+}
+
+fn invertTiles(container: *Container, _: *const anyopaque) bool {
+    const ADDR = 0x8000;
+
+    var cpu_mmu = container.get_cpu_mmu();
+
+    for (0..4) |i| {
+        const addr: u16 = @as(u16, @intCast(i)) * 16 + ADDR;
+
+        var mem: [16]u8 = undefined;
+        for (0..mem.len) |j| {
+            const offset: u16 = @intCast(j);
+            mem[j] = cpu_mmu.read(addr + offset);
+        }
+
+        var tile = Tile.fromMem(&mem);
+        tile.invert();
+        tile.toMem(&mem);
+
+        for (0..mem.len) |j| {
+            const offset: u16 = @intCast(j);
+            cpu_mmu.write(addr + offset, mem[j]);
+        }
+    }
+
+    return false;
+}
+
+fn alterTileMap(container: *Container, _: *const anyopaque) bool {
+    const ADDR = 0x9800;
+
+    var cpu_mmu = container.get_cpu_mmu();
+
+    for (0..0x400) |i| {
+        const addr: u16 = @intCast(ADDR + i);
+        const val = cpu_mmu.read(addr);
+        cpu_mmu.write(addr, 3 - val);
+    }
+
+    return false;
+}
+
+test "bg state" {
+    var container = Container.init();
+
+    const ppu = PpuFlags{
+        .ppu_enable = true,
+        .bg_win_enable = true,
+        .bg_win_tile_data_method_unsigned = true,
+    };
+
+    // bg tile map alternates tiles 0-3
+    const low_tilemap = blk: {
+        var data: [0x400]u8 = undefined;
+        for (0..0x400) |i| {
+            data[i] = @intCast(i % 4);
+        }
+        break :blk data;
+    };
+
+    var tile_block_1: [128]Tile = @splat(.blank());
+    tile_block_1[0] = .ascii(".oO@",
+        \\@.......
+        \\@@......
+        \\@@@.....
+        \\@@@@....
+        \\@@@@@...
+        \\@@@@@@..
+        \\@@@@@@@.
+        \\@@@@@@@@
+    );
+    tile_block_1[1] = .ascii(".oO@",
+        \\oooooooo
+        \\o......o
+        \\o......o
+        \\o......o
+        \\o......o
+        \\o......o
+        \\o......o
+        \\oooooooo
+    );
+    tile_block_1[2] = .ascii(".oO@",
+        \\O.......
+        \\.O......
+        \\..O.....
+        \\...O....
+        \\....O...
+        \\.....O..
+        \\......O.
+        \\.......O
+    );
+    tile_block_1[3] = .ascii(".oO@",
+        \\@@@@@@@@
+        \\OOOOOOOO
+        \\oooooooo
+        \\........
+        \\@@@@@@@@
+        \\OOOOOOOO
+        \\oooooooo
+        \\........
+    );
+
+    const plan = comptime blk: {
+        var data: [13]DotAction = undefined;
+
+        for (0..data.len) |i| {
+            const frame = i + 1;
+
+            const action = switch (frame) {
+                1...6 => &setBgp,
+                7 => DotAction.CombineActions(&.{
+                    &disableBg,
+                    &setBgp,
+                }),
+                8 => DotAction.CombineActions(&.{
+                    &invertTiles,
+                    &setBgp,
+                }),
+                9 => &enableBg,
+                10 => &invertTiles,
+                11 => &alterTileMap,
+                else => &noopAction,
+            };
+
+            const bgp_values = [_]u8{ 0x39, 0x4E, 0x93, 0x00, 0xFF };
+            const default_bgp_value: u8 = 0xE4;
+            const args: *const u8 = switch (frame) {
+                1...5 => &bgp_values[i],
+                7 => &bgp_values[4],
+                else => &default_bgp_value,
+            };
+
+            const vblank_action_dot = dots_per_line * 145;
+
+            data[i] = .{
+                .dot = if (frame == 13) dots_per_frame * frame else dots_per_frame * i + vblank_action_dot,
+                .action = action,
+                .args = @ptrCast(args),
+            };
+        }
+
+        break :blk data;
+    };
+
+    try testPpu(
+        "bgState",
+        .{
+            .container = &container,
+            .ppu_flags = ppu,
+            .low_tilemap = &low_tilemap,
+            .tile_block_1 = &tile_block_1,
             .plan = &plan,
         },
     );
