@@ -1050,3 +1050,170 @@ test "one tile window" {
         },
     );
 }
+
+const WindowPosition = struct {
+    x: u8,
+    y: u8,
+};
+
+fn setWindowPosition(container: *Container, args: *const anyopaque) bool {
+    const pos: *const WindowPosition = @ptrCast(@alignCast(args));
+
+    var cpu_mmu = container.get_cpu_mmu();
+    cpu_mmu.write(0xFF4B, pos.x);
+    cpu_mmu.write(0xFF4A, pos.y);
+
+    return false;
+}
+
+test "window positioning" {
+    var container = Container.init();
+
+    const ppu = PpuFlags{
+        .ppu_enable = true,
+        .bg_win_enable = true,
+        .bg_win_tile_data_method_unsigned = true,
+        .win_enable = true,
+        .win_tilemap_area_low = true,
+    };
+
+    const low_tilemap: [0x400]u8 = @splat(4);
+
+    const high_tilemap: [0x400]u8 = blk: {
+        var data: [0x400]u8 = undefined;
+
+        for (&data, 0..) |*val, i| {
+            const x = i % 32;
+            const y = i / 32;
+
+            val.* = @intCast((x + y) % 4);
+        }
+
+        break :blk data;
+    };
+
+    var tile_block_1: [128]Tile = @splat(.blank());
+
+    tile_block_1[0] = .ascii(".oO@",
+        \\@.......
+        \\@@......
+        \\@@@.....
+        \\@@@@....
+        \\@@@@@...
+        \\@@@@@@..
+        \\@@@@@@@.
+        \\@@@@@@@@
+    );
+
+    tile_block_1[1] = .ascii(".oO@",
+        \\oooooooo
+        \\o......o
+        \\o......o
+        \\o......o
+        \\o......o
+        \\o......o
+        \\o......o
+        \\oooooooo
+    );
+
+    tile_block_1[2] = .ascii(".oO@",
+        \\O.......
+        \\.O......
+        \\..O.....
+        \\...O....
+        \\....O...
+        \\.....O..
+        \\......O.
+        \\.......O
+    );
+
+    tile_block_1[3] = .ascii(".oO@",
+        \\@@@@@@@@
+        \\OOOOOOOO
+        \\oooooooo
+        \\........
+        \\@@@@@@@@
+        \\OOOOOOOO
+        \\oooooooo
+        \\........
+    );
+
+    tile_block_1[4] = .ascii(".oO@",
+        \\....oooo
+        \\....oooo
+        \\....oooo
+        \\....oooo
+        \\oooo....
+        \\oooo....
+        \\oooo....
+        \\oooo....
+    );
+
+    const positions = [_]WindowPosition{
+        // Baseline.
+        .{ .x = 47, .y = 32 },
+
+        // Horizontal positioning.
+        .{ .x = 7, .y = 32 },
+        .{ .x = 8, .y = 32 },
+        .{ .x = 15, .y = 32 },
+        .{ .x = 80, .y = 32 },
+        .{ .x = 165, .y = 32 },
+        .{ .x = 167, .y = 32 },
+        .{ .x = 255, .y = 32 },
+
+        // Vertical positioning.
+        .{ .x = 47, .y = 0 },
+        .{ .x = 47, .y = 1 },
+        .{ .x = 47, .y = 7 },
+        .{ .x = 47, .y = 8 },
+        .{ .x = 47, .y = 142 },
+        .{ .x = 47, .y = 143 },
+        .{ .x = 47, .y = 144 },
+        .{ .x = 47, .y = 255 },
+
+        // Combined boundaries.
+        .{ .x = 7, .y = 0 },
+        .{ .x = 165, .y = 143 },
+
+        // Restore baseline.
+        .{ .x = 47, .y = 32 },
+    };
+
+    const plan = comptime blk: {
+        const vblank_action_dot = dots_per_line * 145;
+
+        var data: [positions.len]DotAction = undefined;
+
+        for (0..positions.len - 1) |i| {
+            data[i] = .{
+                .dot = dots_per_frame * i + vblank_action_dot,
+                .action = &setWindowPosition,
+                .args = @ptrCast(&positions[i + 1]),
+            };
+        }
+
+        data[positions.len - 1] = .{
+            .dot = dots_per_frame * positions.len,
+            .action = &noopAction,
+        };
+
+        break :blk data;
+    };
+
+    try testPpu(
+        "winPositioning",
+        .{
+            .container = &container,
+            .ppu_flags = ppu,
+            .low_tilemap = &low_tilemap,
+            .high_tilemap = &high_tilemap,
+            .tile_block_1 = &tile_block_1,
+            .win_viewport = .{
+                .x = positions[0].x,
+                .y = positions[0].y,
+            },
+            .plan = &plan,
+        },
+    );
+}
