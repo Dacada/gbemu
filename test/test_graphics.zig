@@ -1352,3 +1352,197 @@ test "window addressing" {
         },
     );
 }
+
+fn alterWindowTileMap(container: *Container, _: *const anyopaque) bool {
+    var cpu_mmu = container.get_cpu_mmu();
+
+    for (0..0x400) |i| {
+        const addr: u16 = 0x9C00 + @as(u16, @intCast(i));
+        const val = cpu_mmu.read(addr);
+
+        cpu_mmu.write(addr, 3 - val);
+    }
+
+    return false;
+}
+
+fn scrollBackground(container: *Container, _: *const anyopaque) bool {
+    var cpu_mmu = container.get_cpu_mmu();
+
+    cpu_mmu.write(0xFF43, 5);
+    cpu_mmu.write(0xFF42, 13);
+
+    return false;
+}
+
+fn restoreBackground(container: *Container, _: *const anyopaque) bool {
+    var cpu_mmu = container.get_cpu_mmu();
+
+    cpu_mmu.write(0xFF40, 0xD1);
+    cpu_mmu.write(0xFF47, 0xE4);
+
+    return false;
+}
+
+fn resetBgScroll(container: *Container, _: *const anyopaque) bool {
+    var cpu_mmu = container.get_cpu_mmu();
+
+    cpu_mmu.write(0xFF43, 0);
+    cpu_mmu.write(0xFF42, 0);
+
+    return false;
+}
+
+test "window state" {
+    var container = Container.init();
+
+    const ppu = PpuFlags{
+        .ppu_enable = true,
+        .bg_win_enable = true,
+        .bg_win_tile_data_method_unsigned = true,
+        .win_enable = true,
+        .win_tilemap_area_low = true,
+    };
+
+    const low_tilemap: [0x400]u8 = @splat(4);
+
+    const high_tilemap: [0x400]u8 = blk: {
+        var data: [0x400]u8 = undefined;
+
+        for (&data, 0..) |*val, i| {
+            const x = i % 32;
+            const y = i / 32;
+
+            val.* = @intCast((x + y) % 4);
+        }
+
+        break :blk data;
+    };
+
+    var tile_block_1: [128]Tile = @splat(.blank());
+
+    tile_block_1[0] = .ascii(".oO@",
+        \\@.......
+        \\@@......
+        \\@@@.....
+        \\@@@@....
+        \\@@@@@...
+        \\@@@@@@..
+        \\@@@@@@@.
+        \\@@@@@@@@
+    );
+
+    tile_block_1[1] = .ascii(".oO@",
+        \\oooooooo
+        \\o......o
+        \\o......o
+        \\o......o
+        \\o......o
+        \\o......o
+        \\o......o
+        \\oooooooo
+    );
+
+    tile_block_1[2] = .ascii(".oO@",
+        \\O.......
+        \\.O......
+        \\..O.....
+        \\...O....
+        \\....O...
+        \\.....O..
+        \\......O.
+        \\.......O
+    );
+
+    tile_block_1[3] = .ascii(".oO@",
+        \\@@@@@@@@
+        \\OOOOOOOO
+        \\oooooooo
+        \\........
+        \\@@@@@@@@
+        \\OOOOOOOO
+        \\oooooooo
+        \\........
+    );
+
+    tile_block_1[4] = .ascii(".oO@",
+        \\....oooo
+        \\....oooo
+        \\....oooo
+        \\....oooo
+        \\oooo....
+        \\oooo....
+        \\oooo....
+        \\oooo....
+    );
+
+    const plan = comptime blk: {
+        const frame_count = 14;
+        const vblank_action_dot = dots_per_line * 145;
+
+        const lcdc_default: u8 = 0xF1;
+        const lcdc_win_disabled: u8 = 0xD1;
+        const lcdc_bg_disabled: u8 = 0xF0;
+        const lcdc_both_disabled: u8 = 0xD0;
+
+        const bgp_inverted: u8 = 0x1B;
+        const bgp_black: u8 = 0xFF;
+
+        var data: [frame_count]DotAction = undefined;
+
+        for (0..frame_count) |i| {
+            const frame = i + 1;
+
+            const action = switch (frame) {
+                1 => &setLcdc,
+                2 => &scrollBackground,
+                3 => &setLcdc,
+                4, 5 => &setBgp,
+                6, 7 => &setLcdc,
+                8 => &restoreBackground,
+                9 => &setLcdc,
+                10, 11 => &invertTiles,
+                12 => &alterWindowTileMap,
+                13 => DotAction.CombineActions(&.{
+                    &alterWindowTileMap,
+                    &resetBgScroll,
+                }),
+                else => &noopAction,
+            };
+
+            data[i] = .{
+                .dot = if (frame == frame_count)
+                    dots_per_frame * frame
+                else
+                    dots_per_frame * i + vblank_action_dot,
+                .action = action,
+            };
+
+            switch (frame) {
+                1 => data[i].args = @ptrCast(&lcdc_win_disabled),
+                3, 9 => data[i].args = @ptrCast(&lcdc_default),
+                4 => data[i].args = @ptrCast(&bgp_inverted),
+                5 => data[i].args = @ptrCast(&bgp_black),
+                6 => data[i].args = @ptrCast(&lcdc_bg_disabled),
+                7 => data[i].args = @ptrCast(&lcdc_both_disabled),
+                else => {},
+            }
+        }
+
+        break :blk data;
+    };
+
+    try testPpu(
+        "winState",
+        .{
+            .container = &container,
+            .ppu_flags = ppu,
+            .low_tilemap = &low_tilemap,
+            .high_tilemap = &high_tilemap,
+            .tile_block_1 = &tile_block_1,
+            .bg_viewport = .{ .x = 0, .y = 0 },
+            .win_viewport = .{ .x = 47, .y = 32 },
+            .plan = &plan,
+        },
+    );
+}
