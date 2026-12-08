@@ -126,8 +126,11 @@ pub fn Fetcher(which: FetcherType) type {
 
         pub fn tick_window_fetch_tile_1(self: *This, ppu: PpuInterface, data: *ModeData) State {
             const base_addr: u16 = ppu.win_tile_map_area.baseAddr();
+
             const x_offset = self.xpos;
-            const y_offset = 32 * ((data.window_line_counter / 8) & 0x1F);
+
+            const y_offset = 32 * @as(u16, ((data.window_line_counter / 8) & 0x1F));
+
             self.addr = base_addr + x_offset + y_offset;
             return .fetch_tile_2;
         }

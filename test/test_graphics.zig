@@ -989,3 +989,64 @@ test "bg raster" {
         },
     );
 }
+
+test "one tile window" {
+    var container = Container.init();
+
+    const ppu = PpuFlags{
+        .ppu_enable = true,
+        .bg_win_enable = true,
+        .bg_win_tile_data_method_unsigned = true,
+        .win_enable = true,
+        .win_tilemap_area_low = true,
+    };
+
+    const low_tilemap: [0x400]u8 = @splat(0);
+    const high_tilemap: [0x400]u8 = @splat(1);
+
+    var tile_block_1: [128]Tile = @splat(.blank());
+
+    // Background: checkerboard.
+    tile_block_1[0] = .ascii(".oO@",
+        \\....oooo
+        \\....oooo
+        \\....oooo
+        \\....oooo
+        \\oooo....
+        \\oooo....
+        \\oooo....
+        \\oooo....
+    );
+
+    // Window: diagonal stripe.
+    tile_block_1[1] = .ascii(".oO@",
+        \\@OOOOOOO
+        \\O@OOOOOO
+        \\OO@OOOOO
+        \\OOO@OOOO
+        \\OOOO@OOO
+        \\OOOOO@OO
+        \\OOOOOO@O
+        \\OOOOOOO@
+    );
+
+    const plan = [_]DotAction{
+        .{
+            .dot = dots_per_frame,
+            .action = &noopAction,
+        },
+    };
+
+    try testPpu(
+        "oneTileWindow",
+        .{
+            .container = &container,
+            .ppu_flags = ppu,
+            .low_tilemap = &low_tilemap,
+            .high_tilemap = &high_tilemap,
+            .tile_block_1 = &tile_block_1,
+            .win_viewport = .{ .x = 47, .y = 32 },
+            .plan = &plan,
+        },
+    );
+}
