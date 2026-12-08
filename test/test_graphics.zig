@@ -1217,3 +1217,138 @@ test "window positioning" {
         },
     );
 }
+
+fn setLcdc(container: *Container, args: *const anyopaque) bool {
+    const val: *const u8 = @ptrCast(args);
+
+    var cpu_mmu = container.get_cpu_mmu();
+    cpu_mmu.write(0xFF40, val.*);
+
+    return false;
+}
+
+test "window addressing" {
+    var container = Container.init();
+
+    const ppu = PpuFlags{
+        .ppu_enable = true,
+        .bg_win_enable = true,
+        .bg_win_tile_data_method_unsigned = true,
+        .win_enable = true,
+    };
+
+    const low_tilemap, const high_tilemap = blk: {
+        var low_data: [0x400]u8 = undefined;
+        var high_data: [0x400]u8 = undefined;
+
+        for (0..0x400) |i| {
+            const x = i % 32;
+            const y = i / 32;
+
+            low_data[i] = @intCast((x + y) % 4);
+            high_data[i] = @intCast((3 + y - x % 4) % 4);
+        }
+
+        break :blk .{ low_data, high_data };
+    };
+
+    var tile_block_1: [128]Tile = @splat(.blank());
+
+    tile_block_1[0] = .ascii(".oO@",
+        \\@.......
+        \\@@......
+        \\@@@.....
+        \\@@@@....
+        \\@@@@@...
+        \\@@@@@@..
+        \\@@@@@@@.
+        \\@@@@@@@@
+    );
+
+    tile_block_1[1] = .ascii(".oO@",
+        \\oooooooo
+        \\o......o
+        \\o......o
+        \\o......o
+        \\o......o
+        \\o......o
+        \\o......o
+        \\oooooooo
+    );
+
+    tile_block_1[2] = .ascii(".oO@",
+        \\O.......
+        \\.O......
+        \\..O.....
+        \\...O....
+        \\....O...
+        \\.....O..
+        \\......O.
+        \\.......O
+    );
+
+    tile_block_1[3] = .ascii(".oO@",
+        \\@@@@@@@@
+        \\OOOOOOOO
+        \\oooooooo
+        \\........
+        \\@@@@@@@@
+        \\OOOOOOOO
+        \\oooooooo
+        \\........
+    );
+
+    var tile_block_3 = tile_block_1;
+
+    for (tile_block_3[0..4]) |*tile| {
+        tile.invert();
+    }
+
+    const lcdc_values = [_]u8{
+        0xB1, // BG low,  WIN low,  unsigned
+        0xF1, // BG low,  WIN high, unsigned
+        0xF9, // BG high, WIN high, unsigned
+        0xB9, // BG high, WIN low,  unsigned
+        0xA9, // BG high, WIN low,  signed
+        0xE9, // BG high, WIN high, signed
+        0xE1, // BG low,  WIN high, signed
+        0xA1, // BG low,  WIN low,  signed
+        0xB1, // Restore baseline
+    };
+
+    const plan = comptime blk: {
+        const vblank_action_dot = dots_per_line * 145;
+
+        var data: [lcdc_values.len]DotAction = undefined;
+
+        for (0..lcdc_values.len - 1) |i| {
+            data[i] = .{
+                .dot = dots_per_frame * i + vblank_action_dot,
+                .action = &setLcdc,
+                .args = @ptrCast(&lcdc_values[i + 1]),
+            };
+        }
+
+        data[lcdc_values.len - 1] = .{
+            .dot = dots_per_frame * lcdc_values.len,
+            .action = &noopAction,
+        };
+
+        break :blk data;
+    };
+
+    try testPpu(
+        "winAddressing",
+        .{
+            .container = &container,
+            .ppu_flags = ppu,
+            .low_tilemap = &low_tilemap,
+            .high_tilemap = &high_tilemap,
+            .tile_block_1 = &tile_block_1,
+            .tile_block_3 = &tile_block_3,
+            .bg_viewport = .{ .x = 13, .y = 19 },
+            .win_viewport = .{ .x = 47, .y = 32 },
+            .plan = &plan,
+        },
+    );
+}
